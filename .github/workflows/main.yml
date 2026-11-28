@@ -1219,11 +1219,17 @@ jobs:
           def patch_vista_sdk_error():
               """Chromium 0.2 has hard #error guards that refuse to build without
               the Vista SDK. The types those guards protect are supplied by
-              legacy_sdk_compat.h, so comment out the #error and make sure the
-              compat header is included before the code the guard was fencing."""
+              legacy_sdk_compat.h, so include the compat header before the guard
+              (which makes the guard pass), and as a belt-and-braces fallback,
+              comment out the #error if it still fires.
+
+              The guard source is:
+                #error You must install the Windows 2008 or Vista Software...
+              with NO quotes around the message; the quotes in MSVC's output
+              are added by the compiler, not present in the file."""
               error_pat = re.compile(
-                  r'(?m)^[ \t]*#\s*error\s+"You must install the Windows 2008 or '
-                  r'Vista[^\r\n]*')
+                  r'(?m)^[ \t]*#\s*error\s+["\']?You must install the Windows '
+                  r'2008 or Vista[^\r\n]*')
               patched = []
               for top in ('base', 'chrome', 'net', 'sandbox', 'webkit'):
                   for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
@@ -1233,20 +1239,31 @@ jobs:
                               continue
                           rel = os.path.relpath(os.path.join(dp, f), ROOT)
                           text = read(rel)
-                          if not error_pat.search(text):
+                          m_err = error_pat.search(text)
+                          if not m_err:
                               continue
-                          new = error_pat.sub(
-                              '// Vista SDK #error disabled by legacy build; the '
-                              'types the guarded code needs are supplied by '
-                              'legacy_sdk_compat.h',
-                              text)
-                          if COMPAT_INCLUDE not in new:
-                              with_inc = add_include_after_last(new, COMPAT_INCLUDE)
-                              if with_inc is None:
-                                  eol = eol_of(new)
-                                  with_inc = COMPAT_INCLUDE + eol + new
-                              new = with_inc
-                          save(rel, new)
+                          eol = eol_of(text)
+                          if COMPAT_INCLUDE not in text:
+                              # Insert after the last #include that precedes the
+                              # #error, so the guard's #if sees the compat types.
+                              inc_pos = text.rfind('#include', 0, m_err.start())
+                              if inc_pos > -1:
+                                  eol_after = text.find(eol, inc_pos)
+                                  insert_at = (eol_after + len(eol)
+                                               if eol_after > 0 else 0)
+                                  text = (text[:insert_at] + eol +
+                                          COMPAT_INCLUDE + eol +
+                                          text[insert_at:])
+                              else:
+                                  text = COMPAT_INCLUDE + eol + text
+                              m_err = error_pat.search(text)
+                          # Comment out the #error as a fallback in case a
+                          # guard checks a symbol we do not supply.
+                          text = (text[:m_err.start()]
+                                  + '// Vista SDK #error disabled by legacy build; '
+                                    'compat types supplied by legacy_sdk_compat.h'
+                                  + text[m_err.end():])
+                          save(rel, text)
                           patched.append(rel.replace('\\', '/'))
               log('disabled Vista SDK #error guard in %d file(s):' % len(patched))
               for p in patched:
