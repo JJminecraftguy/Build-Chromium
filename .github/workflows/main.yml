@@ -928,6 +928,31 @@ jobs:
                   1))
               log('added legacy_sdk_compat.h include to base_drop_target.h')
 
+
+          def patch_ie_importer_url_shortcut():
+              """ATL's CComPtr<T>::CoCreateInstance resolves the interface IID with
+              __uuidof(T). The 2003 SP1 SDK declares IUniformResourceLocatorW with the
+              old DECLARE_INTERFACE_ macro, which attaches no uuid, so __uuidof fails
+              (C2787). Pass the IID constant explicitly instead."""
+              rel = 'chrome/browser/ie_importer.cc'
+              if 'IID_IUniformResourceLocatorW' in read(rel):
+                  log('ie_importer.cc url shortcut already patched')
+                  return
+              text = read(rel)
+              pat = re.compile(
+                  r'\b(\w+)\.CoCreateInstance\(\s*CLSID_InternetShortcut\s*'
+                  r'(?:,[^)]*)?\)')
+              m = pat.search(text)
+              if not m:
+                  raise SystemExit('PATCH FAILED: url-shortcut CoCreateInstance not '
+                                   'found in ie_importer.cc')
+              var = m.group(1)
+              repl = ('::CoCreateInstance(CLSID_InternetShortcut, NULL, '
+                      'CLSCTX_INPROC_SERVER, IID_IUniformResourceLocatorW, '
+                      'reinterpret_cast<void**>(&%s))' % var)
+              save(rel, text[:m.start()] + repl + text[m.end():])
+              log('patched ie_importer.cc url-shortcut CoCreateInstance (var %s)' % var)
+
               
           def patch_scons_main():
               rel = 'build/SConscript.main'
@@ -1221,6 +1246,7 @@ jobs:
               patch_ntddi_version()
               patch_wtl_compat()
               patch_base_drop_target()
+              patch_ie_importer_url_shortcut()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
