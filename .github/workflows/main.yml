@@ -552,6 +552,12 @@ jobs:
           #ifndef LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE
           #define LOAD_LIBRARY_AS_DATAFILE_EXCLUSIVE (0x00000040)
           #endif
+          #ifndef MUI_LANGUAGE_ID
+          #define MUI_LANGUAGE_ID   0x4
+          #endif
+          #ifndef MUI_LANGUAGE_NAME
+          #define MUI_LANGUAGE_NAME 0x8
+          #endif
 
           #ifndef SECURITY_MANDATORY_LABEL_AUTHORITY
           #ifdef __cplusplus
@@ -1198,7 +1204,8 @@ jobs:
               r'|PSAPI_WORKING_SET_\w+|LOAD_LIBRARY_AS_(?:DATAFILE_EXCLUSIVE|IMAGE_RESOURCE)'
               r'|IApplicationAssociationRegistration'
               r'|CLSID_ApplicationAssociationRegistration'
-              r'|TITLEBARINFOEX|WM_GETTITLEBARINFOEX)\b')
+              r'|TITLEBARINFOEX|WM_GETTITLEBARINFOEX'
+              r'|MUI_LANGUAGE_(?:ID|NAME))\b')
 
 
           def add_include_after_last(text, line):
