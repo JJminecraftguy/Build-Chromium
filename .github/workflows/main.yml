@@ -1075,6 +1075,7 @@ jobs:
               install_compat_headers()
               ensure_import_libs()
               patch_win_version()
+              patch_win32_ie()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
