@@ -941,29 +941,57 @@ jobs:
               log('added legacy_sdk_compat.h include to base_drop_target.h')
 
 
-          def patch_ie_importer_url_shortcut():
-              """ATL's CComPtr<T>::CoCreateInstance resolves the interface IID with
-              __uuidof(T). The 2003 SP1 SDK declares IUniformResourceLocatorW with the
-              old DECLARE_INTERFACE_ macro, which attaches no uuid, so __uuidof fails
-              (C2787). Pass the IID constant explicitly instead."""
-              rel = 'chrome/browser/ie_importer.cc'
-              if 'IID_IUniformResourceLocatorW' in read(rel):
-                  log('ie_importer.cc url shortcut already patched')
-                  return
-              text = read(rel)
+          def patch_url_shortcut_cci():
+              """The 2003 SP1 SDK declares IUniformResourceLocatorW via
+              DECLARE_INTERFACE_, which attaches no __declspec(uuid), so
+              ATL's CComPtr<T>::CoCreateInstance (which uses __uuidof(T))
+              fails with C2787. Rewrite every url-shortcut CoCreateInstance
+              call site to the direct ::CoCreateInstance form with an explicit
+              IID_IUniformResourceLocatorW, which uuid.lib resolves normally.
+              Preserves outer/ctx args when present."""
               pat = re.compile(
-                  r'\b(\w+)\.CoCreateInstance\(\s*CLSID_InternetShortcut\s*'
-                  r'(?:,[^)]*)?\)')
-              m = pat.search(text)
-              if not m:
-                  raise SystemExit('PATCH FAILED: url-shortcut CoCreateInstance not '
-                                   'found in ie_importer.cc')
-              var = m.group(1)
-              repl = ('::CoCreateInstance(CLSID_InternetShortcut, NULL, '
-                      'CLSCTX_INPROC_SERVER, IID_IUniformResourceLocatorW, '
-                      'reinterpret_cast<void**>(&%s))' % var)
-              save(rel, text[:m.start()] + repl + text[m.end():])
-              log('patched ie_importer.cc url-shortcut CoCreateInstance (var %s)' % var)
+                  r'\b(\w+)\.CoCreateInstance\(\s*CLSID_InternetShortcut\b'
+                  r'\s*(,[^)]*)?\)')
+
+              def repl(m):
+                  var = m.group(1)
+                  extra = m.group(2) or ''
+                  outer, ctx = 'NULL', 'CLSCTX_INPROC_SERVER'
+                  if extra:
+                      args = [a.strip() for a in extra.lstrip(',').split(',')
+                              if a.strip()]
+                      if len(args) >= 1:
+                          outer = args[0]
+                      if len(args) >= 2:
+                          ctx = args[1]
+                  return ('::CoCreateInstance(CLSID_InternetShortcut, %s, %s, '
+                          'IID_IUniformResourceLocatorW, '
+                          'reinterpret_cast<void**>(&%s))'
+                          % (outer, ctx, var))
+
+              patched = []
+              for top in ('base', 'chrome', 'net', 'sandbox', 'webkit'):
+                  for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
+                      dn[:] = [d for d in dn if d != 'third_party']
+                      for f in fn:
+                          if not f.endswith(('.cc', '.cpp')):
+                              continue
+                          rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                          text = read(rel)
+                          if 'CLSID_InternetShortcut' not in text:
+                              continue
+                          if 'IID_IUniformResourceLocatorW' in text:
+                              continue
+                          new, n = pat.subn(repl, text)
+                          if n:
+                              save(rel, new)
+                              patched.append('%s (%d call%s)'
+                                             % (rel.replace('\\', '/'), n,
+                                                '' if n == 1 else 's'))
+              log('rewrote CoCreateInstance(CLSID_InternetShortcut) in %d file(s):'
+                  % len(patched))
+              for p in patched:
+                  log('    ' + p)
 
 
           def patch_winsock_includes():
@@ -1358,7 +1386,7 @@ jobs:
               patch_ntddi_version()
               patch_wtl_compat()
               patch_base_drop_target()
-              patch_ie_importer_url_shortcut()
+              patch_url_shortcut_cci()
               patch_winsock_includes()
               patch_scons_main()
               patch_scons_v8()
