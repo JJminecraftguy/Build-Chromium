@@ -647,6 +647,30 @@ jobs:
           } DATETIMEPICKERINFO, *LPDATETIMEPICKERINFO;
           #endif
           #endif  // !SECURITY_MANDATORY_LABEL_AUTHORITY
+          #include <shobjidl.h>
+          #ifndef __IDropTargetHelper_INTERFACE_DEFINED__
+          #define __IDropTargetHelper_INTERFACE_DEFINED__
+          #ifdef __cplusplus
+          DEFINE_GUID(IID_IDropTargetHelper,
+                      0x4657278B, 0x411B, 0x11d2,
+                      0x83,0x9A,0x00,0xC0,0x4F,0xB6,0x44,0x4F);
+          DEFINE_GUID(CLSID_DragDropHelper,
+                      0x4657278A, 0x411B, 0x11d2,
+                      0x83,0x9A,0x00,0xC0,0x4F,0xB6,0x44,0x4F);
+          struct __declspec(uuid("4657278B-411B-11d2-839A-00C04FB6444F"))
+          IDropTargetHelper : public IUnknown {
+            virtual HRESULT STDMETHODCALLTYPE DragEnter(
+                HWND hwndTarget, IDataObject* pDataObject,
+                POINT* ppt, DWORD dwEffect) = 0;
+            virtual HRESULT STDMETHODCALLTYPE DragLeave(void) = 0;
+            virtual HRESULT STDMETHODCALLTYPE DragOver(POINT* ppt,
+                                                       DWORD dwEffect) = 0;
+            virtual HRESULT STDMETHODCALLTYPE Drop(
+                IDataObject* pDataObject, POINT* ppt, DWORD dwEffect) = 0;
+            virtual HRESULT STDMETHODCALLTYPE Show(BOOL fShow) = 0;
+          };
+          #endif  // __cplusplus
+          #endif  // !__IDropTargetHelper_INTERFACE_DEFINED__
 
           #endif  // LEGACY_SDK_COMPAT_H_
           '''
@@ -887,6 +911,38 @@ jobs:
               # self-sufficient (it includes <windows.h> itself).
               save(rel, inc + text)
               log('added legacy_sdk_compat.h include to atlctrls.h (prepended)')
+
+
+          def patch_base_drop_target():
+              """base_drop_target.h references IDropTargetHelper from shobjidl.h.
+              The trimmed Platform SDK pack that setup-msvc installs omits that
+              interface, so include legacy_sdk_compat.h (which defines it) after
+              the shobjidl.h include."""
+              rel = 'base/base_drop_target.h'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  log('base_drop_target.h not found; skipping')
+                  return
+              text = read(rel)
+              if 'legacy_sdk_compat.h' in text:
+                  log('base_drop_target.h compat include already present')
+                  return
+              eol = eol_of(text)
+              anchor = None
+              for a in ('#include <shobjidl.h>', '#include <ShObjIdl.h>',
+                        '#include "shobjidl.h"'):
+                  if a in text:
+                      anchor = a
+                      break
+              if anchor is None:
+                  raise SystemExit('PATCH FAILED: shobjidl.h include not found in '
+                                   'base_drop_target.h')
+              save(rel, text.replace(
+                  anchor,
+                  anchor + eol + eol +
+                  '// Legacy SDK fallback for IDropTargetHelper (missing from '
+                  'trimmed PSDK).' + eol + '#include <legacy_sdk_compat.h>',
+                  1))
+              log('added legacy_sdk_compat.h include to base_drop_target.h')
 
               
           def patch_scons_main():
@@ -1180,6 +1236,7 @@ jobs:
               patch_win32_ie()
               patch_ntddi_version()
               patch_wtl_compat()
+              patch_base_drop_target()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
