@@ -841,10 +841,15 @@ jobs:
               log('set NTDDI_VERSION to 0x05010000 (NTDDI_WINXP)')
               
 
+
           def patch_wtl_compat():
               """WTL 8.0's atlctrls.h references Vista-only MCGRIDINFO/DATETIMEPICKERINFO
               without guarding on the target version. Make the compat definitions
-              visible before those templates are parsed."""
+              visible before those templates are parsed.
+
+              Different WTL builds structure the top of atlctrls.h differently
+              (some include <commctrl.h>, some rely on atlapp.h). Probe for
+              several anchors and fall back to the header guard."""
               rel = 'chrome/third_party/wtl/include/atlctrls.h'
               if not os.path.exists(os.path.join(ROOT, rel)):
                   log('atlctrls.h not found; skipping WTL compat include')
@@ -853,18 +858,35 @@ jobs:
               if 'legacy_sdk_compat.h' in text:
                   log('WTL compat include already present')
                   return
-              anchor = '#include <commctrl.h>'
-              if anchor not in text:
-                  raise SystemExit('PATCH FAILED: commctrl.h include not found in '
-                                   'atlctrls.h')
+
               eol = eol_of(text)
-              save(rel, text.replace(
-                  anchor,
-                  anchor + eol + eol +
-                  '// Legacy SDK fallback definitions (MCGRIDINFO, DATETIMEPICKERINFO).'
-                  + eol + '#include <legacy_sdk_compat.h>',
-                  1))
-              log('added legacy_sdk_compat.h include to atlctrls.h')
+              inc = ('// Legacy SDK fallback definitions (MCGRIDINFO, '
+                     'DATETIMEPICKERINFO).' + eol
+                     + '#include <legacy_sdk_compat.h>' + eol)
+
+              for anchor in ('#include <commctrl.h>',
+                             '#include <atlcrack.h>',
+                             '#include <atlapp.h>',
+                             '#include <atlwin.h>',
+                             '#include <atlbase.h>'):
+                  if anchor in text:
+                      save(rel, text.replace(anchor, anchor + eol + eol + inc, 1))
+                      log('added legacy_sdk_compat.h include to atlctrls.h '
+                          '(after %s)' % anchor)
+                      return
+
+              m = re.search(r'#define\s+\w*ATLCTRLS\w*[^\r\n]*', text)
+              if m:
+                  pos = m.end()
+                  save(rel, text[:pos] + eol + eol + inc + text[pos:])
+                  log('added legacy_sdk_compat.h include to atlctrls.h '
+                      '(after header guard)')
+                  return
+
+              # Last resort: prepend. legacy_sdk_compat.h is guarded and
+              # self-sufficient (it includes <windows.h> itself).
+              save(rel, inc + text)
+              log('added legacy_sdk_compat.h include to atlctrls.h (prepended)')
 
               
           def patch_scons_main():
