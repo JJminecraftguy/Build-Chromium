@@ -1218,18 +1218,14 @@ jobs:
 
           def patch_vista_sdk_error():
               """Chromium 0.2 has hard #error guards that refuse to build without
-              the Vista SDK. The types those guards protect are supplied by
-              legacy_sdk_compat.h, so include the compat header before the guard
-              (which makes the guard pass), and as a belt-and-braces fallback,
-              comment out the #error if it still fires.
-
-              The guard source is:
-                #error You must install the Windows 2008 or Vista Software...
-              with NO quotes around the message; the quotes in MSVC's output
-              are added by the compiler, not present in the file."""
+              the Vista SDK. The #error directive may span multiple physical lines
+              via backslash-newline continuations; match the whole logical line and
+              comment it out. Also include legacy_sdk_compat.h before the enclosing
+              #if so its types are visible."""
               error_pat = re.compile(
-                  r'(?m)^[ \t]*#\s*error\s+["\']?You must install the Windows '
-                  r'2008 or Vista[^\r\n]*')
+                  r'(?m)^[ \t]*#\s*error\b'
+                  r'(?:[^\r\n]*\\[ \t]*\r?\n)*'   # continuation lines
+                  r'[^\r\n]*')                    # final physical line
               patched = []
               for top in ('base', 'chrome', 'net', 'sandbox', 'webkit'):
                   for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
@@ -1239,30 +1235,38 @@ jobs:
                               continue
                           rel = os.path.relpath(os.path.join(dp, f), ROOT)
                           text = read(rel)
-                          m_err = error_pat.search(text)
-                          if not m_err:
+                          target = None
+                          for m in error_pat.finditer(text):
+                              if 'You must install the Windows 2008 or Vista' in m.group(0):
+                                  target = m
+                                  break
+                          if target is None:
                               continue
                           eol = eol_of(text)
                           if COMPAT_INCLUDE not in text:
-                              # Insert after the last #include that precedes the
-                              # #error, so the guard's #if sees the compat types.
-                              inc_pos = text.rfind('#include', 0, m_err.start())
+                              inc_pos = text.rfind('#include', 0, target.start())
                               if inc_pos > -1:
                                   eol_after = text.find(eol, inc_pos)
-                                  insert_at = (eol_after + len(eol)
-                                               if eol_after > 0 else 0)
-                                  text = (text[:insert_at] + eol +
-                                          COMPAT_INCLUDE + eol +
-                                          text[insert_at:])
+                                  if eol_after < 0:
+                                      eol_after = inc_pos
+                                  insert_at = eol_after + len(eol)
+                                  text = (text[:insert_at] + COMPAT_INCLUDE + eol
+                                          + text[insert_at:])
                               else:
                                   text = COMPAT_INCLUDE + eol + text
-                              m_err = error_pat.search(text)
-                          # Comment out the #error as a fallback in case a
-                          # guard checks a symbol we do not supply.
-                          text = (text[:m_err.start()]
+                              target = None
+                              for m in error_pat.finditer(text):
+                                  if ('You must install the Windows 2008 or Vista'
+                                          in m.group(0)):
+                                      target = m
+                                      break
+                              if target is None:
+                                  log('warning: could not re-find #error in %s' % rel)
+                                  continue
+                          text = (text[:target.start()]
                                   + '// Vista SDK #error disabled by legacy build; '
                                     'compat types supplied by legacy_sdk_compat.h'
-                                  + text[m_err.end():])
+                                  + text[target.end():])
                           save(rel, text)
                           patched.append(rel.replace('\\', '/'))
               log('disabled Vista SDK #error guard in %d file(s):' % len(patched))
