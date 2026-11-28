@@ -656,6 +656,18 @@ jobs:
           #endif
           #endif  // !SECURITY_MANDATORY_LABEL_AUTHORITY
           #include <shlobj.h>
+          #ifndef WM_GETTITLEBARINFOEX
+          #define WM_GETTITLEBARINFOEX 0x033F
+          #endif
+          #ifndef LEGACY_TITLEBARINFOEX_DEFINED
+          #define LEGACY_TITLEBARINFOEX_DEFINED
+          typedef struct tagTITLEBARINFOEX {
+            DWORD cbSize;
+            RECT  rcTitleBar;
+            DWORD rgstate[6];
+            RECT  rgrect[6];
+          } TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX;
+          #endif
           #endif  // LEGACY_SDK_COMPAT_H_
           '''
 
@@ -1157,7 +1169,8 @@ jobs:
               r'|PCIDLIST_ABSOLUTE|PCUITEMID_CHILD_ARRAY|SEE_MASK_NOZONECHECKS'
               r'|PSAPI_WORKING_SET_\w+|LOAD_LIBRARY_AS_(?:DATAFILE_EXCLUSIVE|IMAGE_RESOURCE)'
               r'|IApplicationAssociationRegistration'
-              r'|CLSID_ApplicationAssociationRegistration)\b')
+              r'|CLSID_ApplicationAssociationRegistration'
+              r'|TITLEBARINFOEX|WM_GETTITLEBARINFOEX)\b')
 
 
           def add_include_after_last(text, line):
