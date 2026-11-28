@@ -766,6 +766,27 @@ jobs:
               log('set _WIN32_WINNT/WINVER to %s on %d lines' % (WIN_VER, total))
 
 
+          def patch_win32_ie():
+              """The 2003-era Platform SDK's shell headers hide IDropTargetHelper and
+              friends behind _WIN32_IE. Chrome 0.2 relied on the Vista SDK's higher
+              default; once we lower the target to XP the guard fires and
+              base_drop_target.h cannot find the type. Set IE 6.0 explicitly, which is
+              what Server 2003 shipped."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              if "'_WIN32_IE'" in text or '"_WIN32_IE"' in text:
+                  log('_WIN32_IE already set')
+                  return
+              eol = eol_of(text)
+              anchor = "        ('WINVER', '%s')," % WIN_VER
+              if anchor not in text:
+                  raise SystemExit('PATCH FAILED: WINVER anchor not found for _WIN32_IE')
+              save(rel, text.replace(anchor,
+                                     anchor + eol + "        ('_WIN32_IE', '0x0600'),",
+                                     1))
+              log('set _WIN32_IE to 0x0600')
+              
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
