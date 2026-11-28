@@ -615,6 +615,31 @@ jobs:
             PSAPI_WORKING_SET_BLOCK WorkingSetInfo[1];
           } PSAPI_WORKING_SET_INFORMATION, *PPSAPI_WORKING_SET_INFORMATION;
           #endif  // __cplusplus
+          typedef struct tagMCGRIDINFO {
+            UINT cbSize;
+            DWORD dwPart;
+            DWORD dwFlags;
+            int iCalendar;
+            int iRow;
+            int iCol;
+            BOOL bSelected;
+            SYSTEMTIME stStart;
+            SYSTEMTIME stEnd;
+            RECT rc;
+            PWSTR pszName;
+            size_t cchName;
+          } MCGRIDINFO, *PMCGRIDINFO;
+
+          typedef struct tagDATETIMEPICKERINFO {
+            DWORD cbSize;
+            RECT rcCheck;
+            DWORD stateCheck;
+            RECT rcButton;
+            DWORD stateButton;
+            HWND hwndEdit;
+            HWND hwndUD;
+            HWND hwndDropDown;
+          } DATETIMEPICKERINFO, *LPDATETIMEPICKERINFO;
           #endif  // !SECURITY_MANDATORY_LABEL_AUTHORITY
 
           #endif  // LEGACY_SDK_COMPAT_H_
