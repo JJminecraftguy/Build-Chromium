@@ -615,6 +615,8 @@ jobs:
             PSAPI_WORKING_SET_BLOCK WorkingSetInfo[1];
           } PSAPI_WORKING_SET_INFORMATION, *PPSAPI_WORKING_SET_INFORMATION;
           #endif  // __cplusplus
+          #ifndef LEGACY_MCGRIDINFO_DEFINED
+          #define LEGACY_MCGRIDINFO_DEFINED
           typedef struct tagMCGRIDINFO {
             UINT cbSize;
             DWORD dwPart;
@@ -629,7 +631,10 @@ jobs:
             PWSTR pszName;
             size_t cchName;
           } MCGRIDINFO, *PMCGRIDINFO;
+          #endif
 
+          #ifndef LEGACY_DATETIMEPICKERINFO_DEFINED
+          #define LEGACY_DATETIMEPICKERINFO_DEFINED
           typedef struct tagDATETIMEPICKERINFO {
             DWORD cbSize;
             RECT rcCheck;
@@ -640,6 +645,7 @@ jobs:
             HWND hwndUD;
             HWND hwndDropDown;
           } DATETIMEPICKERINFO, *LPDATETIMEPICKERINFO;
+          #endif
           #endif  // !SECURITY_MANDATORY_LABEL_AUTHORITY
 
           #endif  // LEGACY_SDK_COMPAT_H_
@@ -835,6 +841,32 @@ jobs:
               log('set NTDDI_VERSION to 0x05010000 (NTDDI_WINXP)')
               
 
+          def patch_wtl_compat():
+              """WTL 8.0's atlctrls.h references Vista-only MCGRIDINFO/DATETIMEPICKERINFO
+              without guarding on the target version. Make the compat definitions
+              visible before those templates are parsed."""
+              rel = 'chrome/third_party/wtl/include/atlctrls.h'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  log('atlctrls.h not found; skipping WTL compat include')
+                  return
+              text = read(rel)
+              if 'legacy_sdk_compat.h' in text:
+                  log('WTL compat include already present')
+                  return
+              anchor = '#include <commctrl.h>'
+              if anchor not in text:
+                  raise SystemExit('PATCH FAILED: commctrl.h include not found in '
+                                   'atlctrls.h')
+              eol = eol_of(text)
+              save(rel, text.replace(
+                  anchor,
+                  anchor + eol + eol +
+                  '// Legacy SDK fallback definitions (MCGRIDINFO, DATETIMEPICKERINFO).'
+                  + eol + '#include <legacy_sdk_compat.h>',
+                  1))
+              log('added legacy_sdk_compat.h include to atlctrls.h')
+
+              
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -1125,6 +1157,7 @@ jobs:
               patch_win_version()
               patch_win32_ie()
               patch_ntddi_version()
+              patch_wtl_compat()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
