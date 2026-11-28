@@ -953,7 +953,48 @@ jobs:
               save(rel, text[:m.start()] + repl + text[m.end():])
               log('patched ie_importer.cc url-shortcut CoCreateInstance (var %s)' % var)
 
-              
+
+          def patch_winsock_includes():
+              """ws2tcpip.h in the 2003 SP1 SDK guards INTERFACE_INFO,
+              IP_ADAPTER_ADDRESSES and addrinfo behind defined(_WINSOCK2_H).
+              If winsock2.h has not been included first, every field becomes
+              an int and FAR becomes a redefinition. Prepend winsock2.h
+              wherever ws2tcpip.h is included without it."""
+              patched = []
+              for top in ('base', 'chrome', 'net', 'sandbox', 'webkit'):
+                  for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
+                      dn[:] = [d for d in dn if d != 'third_party']
+                      for f in fn:
+                          if not f.endswith(('.cc', '.cpp')):
+                              continue
+                          rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                          text = read(rel)
+                          if 'ws2tcpip.h' not in text:
+                              continue
+                          if re.search(r'#\s*include\s*[<"]winsock2\.h[>"]', text):
+                              continue
+                          eol = eol_of(text)
+                          anchor = None
+                          for a in ('#include <ws2tcpip.h>',
+                                    '#include "ws2tcpip.h"',
+                                    '#include <Ws2tcpip.h>'):
+                              if a in text:
+                                  anchor = a
+                                  break
+                          if anchor is None:
+                              raise SystemExit('PATCH FAILED: ws2tcpip.h include '
+                                               'style unknown in %s' % rel)
+                          new = text.replace(
+                              anchor,
+                              '#include <winsock2.h>' + eol + anchor,
+                              1)
+                          save(rel, new)
+                          patched.append(rel.replace('\\', '/'))
+              log('added winsock2.h before ws2tcpip.h in %d file(s):' % len(patched))
+              for p in patched:
+                  log('    ' + p)
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -1247,6 +1288,7 @@ jobs:
               patch_wtl_compat()
               patch_base_drop_target()
               patch_ie_importer_url_shortcut()
+              patch_winsock_includes()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
