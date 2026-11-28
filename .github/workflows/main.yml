@@ -785,6 +785,29 @@ jobs:
                                      anchor + eol + "        ('_WIN32_IE', '0x0600'),",
                                      1))
               log('set _WIN32_IE to 0x0600')
+
+
+          def patch_ntddi_version():
+              """Server 2003 SDK's shell headers gate IDropTargetHelper and friends on
+              NTDDI_VERSION. windows.h in this SDK leaves it unset when _WIN32_WINNT is
+              not high enough, and an unset NTDDI_VERSION disables every NTDDI-gated
+              interface. Set it to NTDDI_WINXP, matching _WIN32_WINNT=0x0501: XP
+              interfaces become visible, Vista ones stay hidden."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              if "'NTDDI_VERSION'" in text or '"NTDDI_VERSION"' in text:
+                  log('NTDDI_VERSION already set')
+                  return
+              eol = eol_of(text)
+              anchor = "        ('_WIN32_IE', '0x0600'),"
+              if anchor not in text:
+                  raise SystemExit('PATCH FAILED: _WIN32_IE anchor not found for '
+                                   'NTDDI_VERSION')
+              save(rel, text.replace(anchor,
+                                     anchor + eol +
+                                     "        ('NTDDI_VERSION', '0x05010000'),",
+                                     1))
+              log('set NTDDI_VERSION to 0x05010000 (NTDDI_WINXP)')
               
 
           def patch_scons_main():
@@ -1076,6 +1099,7 @@ jobs:
               ensure_import_libs()
               patch_win_version()
               patch_win32_ie()
+              patch_ntddi_version()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
