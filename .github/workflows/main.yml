@@ -1216,6 +1216,43 @@ jobs:
                   log('    ' + p)
 
 
+          def patch_vista_sdk_error():
+              """Chromium 0.2 has hard #error guards that refuse to build without
+              the Vista SDK. The types those guards protect are supplied by
+              legacy_sdk_compat.h, so comment out the #error and make sure the
+              compat header is included before the code the guard was fencing."""
+              error_pat = re.compile(
+                  r'(?m)^[ \t]*#\s*error\s+"You must install the Windows 2008 or '
+                  r'Vista[^\r\n]*')
+              patched = []
+              for top in ('base', 'chrome', 'net', 'sandbox', 'webkit'):
+                  for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
+                      dn[:] = [d for d in dn if d != 'third_party']
+                      for f in fn:
+                          if not f.endswith(('.cc', '.cpp')):
+                              continue
+                          rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                          text = read(rel)
+                          if not error_pat.search(text):
+                              continue
+                          new = error_pat.sub(
+                              '// Vista SDK #error disabled by legacy build; the '
+                              'types the guarded code needs are supplied by '
+                              'legacy_sdk_compat.h',
+                              text)
+                          if COMPAT_INCLUDE not in new:
+                              with_inc = add_include_after_last(new, COMPAT_INCLUDE)
+                              if with_inc is None:
+                                  eol = eol_of(new)
+                                  with_inc = COMPAT_INCLUDE + eol + new
+                              new = with_inc
+                          save(rel, new)
+                          patched.append(rel.replace('\\', '/'))
+              log('disabled Vista SDK #error guard in %d file(s):' % len(patched))
+              for p in patched:
+                  log('    ' + p)
+
+
           # --------------------------------------------------------------------------
           def write_patch_artifact():
               if not _orig:
@@ -1310,6 +1347,7 @@ jobs:
               patch_dwmapi_pragma()
               patch_uniscribe()
               patch_vista_users()
+              patch_vista_sdk_error()
               write_patch_artifact()
               check_python24_syntax()
               log('done')
