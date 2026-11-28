@@ -336,9 +336,17 @@ jobs:
           $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
           if ($data) { Copy-Item $data.FullName "$bin\data" -Recurse -Force }
 
-          # midl.exe stand-in used for the IDL targets
-          Copy-Item "$ws\repo\midl.exe" "$env:MSVC_ROOT\bin\midl.exe" -Force
-
+          foreach ($f in 'midl.exe', 'midlc.exe') {
+            if (-not (Test-Path "$ws\repo\$f")) { throw "$f missing from repo" }
+            Copy-Item "$ws\repo\$f" "$env:MSVC_ROOT\bin\$f" -Force
+          }
+          $drvVer = (Get-Item "$ws\repo\midl.exe").VersionInfo.FileVersion
+          $engVer = (Get-Item "$ws\repo\midlc.exe").VersionInfo.FileVersion
+          Write-Host "MIDL driver $drvVer, engine $engVer"
+          if ($drvVer -and $engVer -and $drvVer -ne $engVer) {
+            throw "MIDL driver/engine version mismatch: driver $drvVer, engine $engVer"
+          }
+          
           # SCons entry point
           [IO.File]::WriteAllLines("$cr\build\SConstruct", @(
             "build_component = ARGUMENTS.get('build_component', 'chrome')",
