@@ -647,31 +647,7 @@ jobs:
           } DATETIMEPICKERINFO, *LPDATETIMEPICKERINFO;
           #endif
           #endif  // !SECURITY_MANDATORY_LABEL_AUTHORITY
-          #include <shobjidl.h>
-          #ifndef __IDropTargetHelper_INTERFACE_DEFINED__
-          #define __IDropTargetHelper_INTERFACE_DEFINED__
-          #ifdef __cplusplus
-          DEFINE_GUID(IID_IDropTargetHelper,
-                      0x4657278B, 0x411B, 0x11d2,
-                      0x83,0x9A,0x00,0xC0,0x4F,0xB6,0x44,0x4F);
-          DEFINE_GUID(CLSID_DragDropHelper,
-                      0x4657278A, 0x411B, 0x11d2,
-                      0x83,0x9A,0x00,0xC0,0x4F,0xB6,0x44,0x4F);
-          struct __declspec(uuid("4657278B-411B-11d2-839A-00C04FB6444F"))
-          IDropTargetHelper : public IUnknown {
-            virtual HRESULT STDMETHODCALLTYPE DragEnter(
-                HWND hwndTarget, IDataObject* pDataObject,
-                POINT* ppt, DWORD dwEffect) = 0;
-            virtual HRESULT STDMETHODCALLTYPE DragLeave(void) = 0;
-            virtual HRESULT STDMETHODCALLTYPE DragOver(POINT* ppt,
-                                                       DWORD dwEffect) = 0;
-            virtual HRESULT STDMETHODCALLTYPE Drop(
-                IDataObject* pDataObject, POINT* ppt, DWORD dwEffect) = 0;
-            virtual HRESULT STDMETHODCALLTYPE Show(BOOL fShow) = 0;
-          };
-          #endif  // __cplusplus
-          #endif  // !__IDropTargetHelper_INTERFACE_DEFINED__
-
+          #include <shlobj.h>
           #endif  // LEGACY_SDK_COMPAT_H_
           '''
 
