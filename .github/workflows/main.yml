@@ -330,7 +330,13 @@ jobs:
           # Build tools Chromium expects under third_party\cygwin\bin
           $bin = "$cr\third_party\cygwin\bin"
           New-Item -ItemType Directory -Force $bin | Out-Null
-          Copy-Item 'C:\Program Files\Git\usr\bin\perl.exe' "$bin\perl.exe" -Force
+          $gitBin = 'C:\Program Files\Git\usr\bin'
+          Copy-Item "$gitBin\perl.exe" "$bin\perl.exe" -Force
+          # Git's perl.exe links against DLLs shipped beside it in usr/bin.
+          # Copy them so third_party/cygwin/bin is self-contained; without
+          # this, perl exits STATUS_DLL_NOT_FOUND (0xC0000135,
+          # Error -1073741515) when the WebKit pcre/dftables rule runs it.
+          Copy-Item "$gitBin\*.dll" "$bin\" -Force
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
           $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
