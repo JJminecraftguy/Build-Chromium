@@ -30,7 +30,7 @@ env:
   CHROMIUM_SHA: 4db48af7ca622fe2b6d521abd7116f76e3d9ecb1
   MSVC_VERSION: "14.00.50727.762"
   TOOLCHAIN_CACHE_KEY: toolchain-v1
-  DEPS_CACHE_KEY: deps-v2
+  DEPS_CACHE_KEY: deps-v3
 
 jobs:
   build:
@@ -221,30 +221,44 @@ jobs:
             Write-Host '::endgroup::'
           }
 
-          # Chromium's forks of ICU 3.8 (plural formatting, CJK segmentation, custom
-          # data, its own SConscript) and WebKit were never in the public DEPS: they
-          # are svn externals that live under deps/third_party in the
-          # chromium/chromium history. This commit is svn r1627, two revisions after
-          # the r1625 we build; its icu38 tree is byte-identical to the r1227 that
-          # DEPS pins (same git tree hash).
-          $depsRev  = 'd4412896c1c91b04183ebd950fef165a87e79cdb'
-          $depsWork = Join-Path $tmp 'chromium-deps'
-          if (-not ((Test-Path src\third_party\icu38) -and (Test-Path src\third_party\WebKit))) {
-            Write-Host "::group::Chromium deps/third_party (icu38, WebKit) @ $depsRev"
+          $icuDepsRev    = 'd4412896c1c91b04183ebd950fef165a87e79cdb'
+          $webkitDepsRev = $env:CHROMIUM_SHA
+          $depsWork      = Join-Path $tmp 'chromium-deps'
+
+          if (-not (Test-Path src\third_party\icu38)) {
+            Write-Host "::group::deps/third_party/icu38 @ $icuDepsRev"
             if (Test-Path $depsWork) { Remove-Item $depsWork -Recurse -Force }
             Exec git init -q $depsWork
             Exec git -C $depsWork remote add origin https://github.com/chromium/chromium.git
-            Exec git -C $depsWork sparse-checkout set deps/third_party/icu38 deps/third_party/WebKit
-            Exec git -C $depsWork fetch -q --no-tags --depth=1 --filter=blob:none origin $depsRev
+            Exec git -C $depsWork sparse-checkout set deps/third_party/icu38
+            Exec git -C $depsWork fetch -q --no-tags --depth=1 --filter=blob:none origin $icuDepsRev
             Exec git -C $depsWork checkout -q FETCH_HEAD
-            New-Item -ItemType Directory -Force src\third_party | Out-Null
-            foreach ($d in 'icu38', 'WebKit') {
-              if (-not (Test-Path "$depsWork\deps\third_party\$d")) { throw "$d is missing from the deps checkout" }
-              if (-not (Test-Path "src\third_party\$d")) { Move-Item "$depsWork\deps\third_party\$d" "src\third_party\$d" }
+            if (-not (Test-Path "$depsWork\deps\third_party\icu38")) {
+              throw 'icu38 missing from the deps checkout'
             }
+            New-Item -ItemType Directory -Force src\third_party | Out-Null
+            Move-Item "$depsWork\deps\third_party\icu38" "src\third_party\icu38"
             Remove-Item $depsWork -Recurse -Force
             Write-Host '::endgroup::'
           }
+
+          if (-not (Test-Path src\third_party\WebKit)) {
+            Write-Host "::group::deps/third_party/WebKit @ $webkitDepsRev"
+            if (Test-Path $depsWork) { Remove-Item $depsWork -Recurse -Force }
+            Exec git init -q $depsWork
+            Exec git -C $depsWork remote add origin https://github.com/chromium/chromium.git
+            Exec git -C $depsWork sparse-checkout set deps/third_party/WebKit
+            Exec git -C $depsWork fetch -q --no-tags --depth=1 --filter=blob:none origin $webkitDepsRev
+            Exec git -C $depsWork checkout -q FETCH_HEAD
+            if (-not (Test-Path "$depsWork\deps\third_party\WebKit")) {
+              throw "deps/third_party/WebKit not present at $webkitDepsRev -- try a nearby commit; DEPS at this SHA pins @19"
+            }
+            New-Item -ItemType Directory -Force src\third_party | Out-Null
+            Move-Item "$depsWork\deps\third_party\WebKit" "src\third_party\WebKit"
+            Remove-Item $depsWork -Recurse -Force
+            Write-Host '::endgroup::'
+          }
+
 
       - name: Save dependency sources
         if: steps.deps.outputs.cache-hit != 'true'
