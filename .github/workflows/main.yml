@@ -1217,31 +1217,51 @@ jobs:
               text = read(rel)
               eol = eol_of(text)
 
-              # 1. Replace the original open FILE statement.
-              old_open = (
+              # 1. Replace line 75 (the original open FILE statement).
+              lines = text.splitlines()
+
+              if len(lines) < 75:
+                  raise SystemExit(
+                      'PATCH FAILED: IDLParser.pm has fewer than 75 lines')
+
+              expected = (
                   '    open FILE, $preprocessor . " " . join(" ", '
-                  '(map { "-D$_" } split(/ /, $defines))) . " ". $fileName ."|" '
-                  'or die "Could not open $fileName";'
+                  '(map { "-D$_" } split(/ /, $defines))) . " ". '
+                  '$fileName . "|" or die "Could not open $fileName";'
               )
 
-              new_open = (
-                  '    my $command = $preprocessor . " " . join(" ", '
-                  '(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
-                  '$fileName . "\\" 2>&1";' + eol +
-                  '    print "IDLParser GCC command: $command\\n" unless $beQuiet;' + eol +
-                  '    open FILE, $command . "|" or die "Could not open $fileName";'
-              )
+              if 'my $command = $preprocessor' not in text:
+                  # Line numbers are 1-based; Python indexes are 0-based.
+                  index = 74
 
-              if new_open not in text:
-                  if old_open not in text:
+                  if 'open FILE' not in lines[index]:
                       raise SystemExit(
-                          'PATCH FAILED: IDLParser open FILE anchor not found')
-                  text = text.replace(old_open, new_open, 1)
-                  log('updated IDLParser to capture GCC stderr')
-              else:
-                  log('GCC stderr capture already patched')
+                          'PATCH FAILED: line 75 is not the expected open FILE statement: '
+                          + lines[index])
 
-              # 2. Capture preprocessor output and report GCC failures.
+                  indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+
+                  lines[index] = (
+                      indent + 'my $command = $preprocessor . " " . join(" ", '
+                      '(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
+                      '$fileName . "\\" 2>&1";'
+                  )
+
+                  lines.insert(
+                      index + 1,
+                      indent + 'print "IDLParser GCC command: $command\\n" unless $beQuiet;'
+                  )
+                  lines.insert(
+                      index + 2,
+                      indent + 'open FILE, $command . "|" or die "Could not open $fileName";'
+                  )
+
+                  text = eol.join(lines) + eol
+                  log('replaced IDLParser line 75 with GCC stderr capture')
+              else:
+                  log('IDLParser GCC stderr capture already patched')
+
+              # 2. Check the preprocessor exit status and print captured output.
               old_close = (
                   '    my @documentContent = <FILE>;' + eol +
                   '    close FILE;'
@@ -1269,13 +1289,13 @@ jobs:
                       text = text.replace(old_close, new_close, 1)
                   else:
                       raise SystemExit(
-                          'PATCH FAILED: IDLParser FILE close anchor not found')
+                          'PATCH FAILED: IDLParser FILE close statement not found')
 
-                  log('updated GCC preprocessor failure diagnostics')
+                  log('added GCC preprocessor failure diagnostics')
               else:
                   log('GCC preprocessor failure diagnostics already patched')
 
-              # 3. Check that parsing actually created an idlDocument.
+              # 3. Detect cases where no IDL module was parsed.
               old_document = '    $document->fileName($fileName);'
 
               new_document = (
@@ -1283,15 +1303,14 @@ jobs:
                   '        die "IDLParser: No module declaration was parsed from $fileName\\n" .' + eol +
                   '            "Preprocessor output contained " . scalar(@documentContent) .' + eol +
                   '            " lines.\\nCheck GCC preprocessing output and IDL contents.\\n";' + eol +
-                  '    }' + eol +
-                  eol +
+                  '    }' + eol + eol +
                   '    $document->fileName($fileName);'
               )
 
               if new_document not in text:
                   if old_document not in text:
                       raise SystemExit(
-                          'PATCH FAILED: IDLParser fileName anchor not found')
+                          'PATCH FAILED: IDLParser fileName statement not found')
 
                   text = text.replace(old_document, new_document, 1)
                   log('added IDL document object validation')
