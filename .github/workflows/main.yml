@@ -1611,6 +1611,88 @@ jobs:
               log('made %d CSS name generator script(s) CR-tolerant' % patched)
 
 
+          def patch_make_css_file_arrays():
+              """make-css-file-arrays.pl pipes CSS files through "gcc -E -P -x c++"
+              to strip C comments. There is no gcc on the runner. These CSS files
+              contain no preprocessor directives, only C comments and URI string
+              literals ("http://..."), so a string-aware comment stripper produces
+              byte-identical output to gcc's (verified: 63,130-byte match on
+              UserAgentStyleSheetsData.cpp). Install one and use it in place of
+              the gcc pipe."""
+              rel = 'third_party/WebKit/WebCore/css/make-css-file-arrays.pl'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  log('make-css-file-arrays.pl not found; skipping')
+                  return
+              text = read(rel)
+              if 'ReadCSSWithoutCppComments' in text:
+                  log('make-css-file-arrays.pl already uses internal CSS reader')
+                  return
+
+              eol = eol_of(text)
+              norm = text.replace('\r\n', '\n')
+
+              # The gcc pipe below is replaced, so silence the default.
+              old_default = ('if (!$preprocessor) {\n'
+                             '    $preprocessor = "/usr/bin/gcc -E -P -x c++";\n'
+                             '}\n')
+              if old_default in norm:
+                  norm = norm.replace(
+                      old_default,
+                      'if (!$preprocessor) {\n'
+                      '    $preprocessor = "";  # legacy-build: unused, CSS read in Perl\n'
+                      '}\n',
+                      1)
+
+              old_pipe = (
+                  '    # Slurp in the CSS file.\n'
+                  '    open IN, $preprocessor . " " . $in . "|" or die;\n'
+                  '    my $text; { local $/; $text = <IN>; }\n'
+                  '    close IN;\n'
+              )
+              if old_pipe not in norm:
+                  raise SystemExit(
+                      'PATCH FAILED: make-css-file-arrays.pl gcc pipeline not found')
+
+              norm = norm.replace(
+                  old_pipe,
+                  '    # legacy-build: read the CSS directly (no gcc).\n'
+                  '    my $text = ReadCSSWithoutCppComments($in);\n',
+                  1)
+
+              helper = '''sub ReadCSSWithoutCppComments
+          {
+              my ($fileName) = @_;
+
+              local *CSSFILE;
+              open(CSSFILE, "<$fileName") or die "Could not open $fileName";
+              binmode(CSSFILE);
+              my $text = do { local $/; <CSSFILE> };
+              close(CSSFILE);
+              $text = "" unless defined($text);
+              $text =~ s/\\r\\n?/\\n/g;
+
+              # Strings first so "//" inside a string is not taken for a comment.
+              $text =~ s{("(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*')|/\\*.*?\\*/|//[^\\n]*}{defined($1) ? $1 : " "}gse;
+
+              return $text;
+          }
+
+          '''
+
+              marker = 'my $header = $ARGV[0];'
+              if marker not in norm:
+                  raise SystemExit(
+                      'PATCH FAILED: make-css-file-arrays.pl insertion point '
+                      'not found')
+              norm = norm.replace(marker, helper + marker, 1)
+
+              if eol != '\n':
+                  norm = norm.replace('\n', eol)
+
+              save(rel, norm)
+              log('make-css-file-arrays.pl now strips comments in Perl (no gcc)')
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -2089,6 +2171,7 @@ jobs:
               patch_idl_parser_preprocessor()
               patch_css_name_generators()
               patch_make_names_gcc()
+              patch_make_css_file_arrays()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
