@@ -150,20 +150,46 @@ jobs:
           $package = "$env:GITHUB_WORKSPACE\bison-cache\winflexbison"
           $archive = "$tmp\win_flex_bison-$version.zip"
 
-          if (Test-Path $package) { Remove-Item $package -Recurse -Force }
-          New-Item -ItemType Directory -Force $package | Out-Null
+          if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
           $url = "https://github.com/lexxmark/winflexbison/releases/download/v$version/win_flex_bison-$version.zip"
           Write-Host "Downloading WinFlexBison $version from $url"
           Exec curl.exe -fL --retry 3 -o $archive $url
-          Exec 7z x $archive -o$package -y
+
+          Write-Host "Archive size: $((Get-Item -LiteralPath $archive).Length) bytes"
+          Write-Host '=== Archive entries matching Bison ==='
+          $archiveListing = (& 7z.exe l -slt $archive 2>&1 | Out-String)
+          $archiveListing -split "`r?`n" |
+            Where-Object { $_ -match '(^Path = |win_bison|bison\.exe)' } |
+            ForEach-Object { Write-Host $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not list the downloaded WinFlexBison archive' }
+          if ($archiveListing -notmatch '(?im)^Path = (.+[\\/])?win_bison\.exe$') {
+            throw 'The downloaded ZIP does not contain a win_bison.exe entry; inspect the archive listing above'
+          }
+
+          # Pass the complete -o switch as one quoted native-command argument.
+          # This avoids PowerShell argument-tokenization ambiguity on Windows paths.
+          $outputSwitch = "-o$package"
+          Write-Host "Extracting to: $package"
+          & 7z.exe x $archive $outputSwitch -y
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed with exit code $LASTEXITCODE" }
+
+          Write-Host '=== Extracted package files ==='
+          Get-ChildItem -LiteralPath $package -Force -Recurse -File |
+            Select-Object FullName,Length |
+            Format-Table -AutoSize
 
           # Prefer the explicitly named WinFlexBison executable; the generic
           # bison.exe is only a compatibility fallback for alternate package layouts.
-          $bison = Get-ChildItem $package -Recurse -File -Filter win_bison.exe | Select-Object -First 1
+          $bison = Get-ChildItem -LiteralPath $package -Force -Recurse -File -Filter win_bison.exe |
+                   Select-Object -First 1
           if (-not $bison) {
-            $bison = Get-ChildItem $package -Recurse -File -Filter bison.exe | Select-Object -First 1
+            $bison = Get-ChildItem -LiteralPath $package -Force -Recurse -File -Filter bison.exe |
+                     Select-Object -First 1
           }
-          if (-not $bison) { throw "No win_bison.exe or bison.exe found in WinFlexBison $version" }
+          if (-not $bison) {
+            throw "Archive contains win_bison.exe, but extraction did not produce it under '$package'. Check the extracted-file listing above."
+          }
           Write-Host "Selected package executable: $($bison.FullName)"
           $banner = (& $bison.FullName --version 2>&1 | Out-String).Trim()
           $versionExit = $LASTEXITCODE
@@ -463,11 +489,11 @@ jobs:
           # Install the isolated WinFlexBison package where Chromium expects bison.exe.
           # Prefer win_bison.exe explicitly; only use bison.exe if that file is absent.
           $bisonPackage = "$ws\bison-cache\winflexbison"
-          $bison = Get-ChildItem $bisonPackage -Recurse -File -Filter win_bison.exe |
+          $bison = Get-ChildItem -LiteralPath $bisonPackage -Force -Recurse -File -Filter win_bison.exe |
                    Select-Object -First 1
           $bisonSourceKind = 'win_bison.exe'
           if (-not $bison) {
-            $bison = Get-ChildItem $bisonPackage -Recurse -File -Filter bison.exe |
+            $bison = Get-ChildItem -LiteralPath $bisonPackage -Force -Recurse -File -Filter bison.exe |
                      Select-Object -First 1
             $bisonSourceKind = 'bison.exe (fallback)'
           }
