@@ -328,38 +328,6 @@ jobs:
           }
 
           # Build tools Chromium expects under third_party\cygwin\bin
-          $bin = "$cr\third_party\cygwin\bin"
-          New-Item -ItemType Directory -Force $bin | Out-Null
-          $gitBin = 'C:\Program Files\Git\usr\bin'
-          Copy-Item "$gitBin\perl.exe" "$bin\perl.exe" -Force
-          # Git's perl.exe links against DLLs shipped beside it in usr/bin.
-          # Copy them so third_party/cygwin/bin is self-contained; without
-          # this, perl exits STATUS_DLL_NOT_FOUND (0xC0000135,
-          # Error -1073741515) when the WebKit pcre/dftables rule runs it.
-          Copy-Item "$gitBin\*.dll" "$bin\" -Force
-          $gitUsr = 'C:\Program Files\Git\usr'
-          if (-not (Test-Path "$gitUsr\share\perl5")) {
-            throw "perl5 module tree not found at $gitUsr\share\perl5"
-          }
-          foreach ($sub in 'lib', 'share') {
-            $src = "$gitUsr\$sub\perl5"
-            if (Test-Path $src) {
-              New-Item -ItemType Directory -Force "$cr\third_party\cygwin\usr\$sub" | Out-Null
-              Copy-Item $src "$cr\third_party\cygwin\usr\$sub\perl5" -Recurse -Force
-              $count = (Get-ChildItem "$cr\third_party\cygwin\usr\$sub\perl5" `
-                        -Recurse -File | Measure-Object).Count
-              Write-Host "copied usr/$sub/perl5 ($count files)"
-            }
-          }
-          if (-not (Test-Path "$cr\third_party\cygwin\usr\share\perl5\core_perl\strict.pm")) {
-            $alt = Get-ChildItem "$cr\third_party\cygwin\usr" -Recurse -Filter strict.pm `
-                     | Select-Object -First 1
-            if ($alt) {
-              Write-Host "strict.pm landed at $($alt.FullName); @INC still expects core_perl -- check layout"
-            } else {
-              throw 'strict.pm not found anywhere under third_party\cygwin\usr'
-            }
-          }
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
           $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
@@ -1070,6 +1038,30 @@ jobs:
                   log('    ' + p)
 
 
+          def patch_perl_path():
+              """Chromium invokes third_party/cygwin/bin/perl.exe, which the
+              build setup copies from Git for Windows' usr/bin. Git's perl is
+              an MSYS binary that resolves @INC (/usr/lib/perl5/..., etc.)
+              relative to the MSYS root it derives from msys-2.0.dll's
+              location. Moving it to third_party/cygwin/bin breaks that root
+              detection, so strict.pm and friends become unreachable.
+              Reference the original C:\\Program Files\\Git\\usr\\bin\\perl.exe
+              instead; that tree is on every windows runner and always works."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              old = "PERL = '$CYGWIN_BIN_DIR/perl.exe',"
+              new = ("PERL = r'C:\\Program Files\\Git\\usr\\bin\\perl.exe',  "
+                     "# legacy-build: use Git's perl in place")
+              if new in text:
+                  log('perl path already patched')
+                  return
+              if old not in text:
+                  raise SystemExit('PATCH FAILED: PERL anchor not found in '
+                                   'SConscript.main')
+              save(rel, text.replace(old, new, 1))
+              log('pointed PERL at Git for Windows perl in place')
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -1513,6 +1505,7 @@ jobs:
               patch_base_drop_target()
               patch_url_shortcut_cci()
               patch_winsock_includes()
+              patch_perl_path()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
