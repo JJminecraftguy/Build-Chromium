@@ -337,6 +337,31 @@ jobs:
             if (-not (Test-Path "$cr\$f")) { throw "missing after linking dependencies: $f" }
           }
 
+          $wtkBindings = "$cr\third_party\WebKit\JavaScriptCore\bindings"
+          if (-not (Test-Path $wtkBindings)) {
+            New-Item -ItemType Directory -Force $wtkBindings | Out-Null
+          }
+          if (-not (Test-Path "$wtkBindings\npapi.h")) {
+            $candidates = @(
+              "$cr\third_party\npapi\npapi.h",
+              "$cr\third_party\npapi\public\npapi.h",
+              "$cr\webkit\port\bindings\v8\npapi.h",
+              "$cr\third_party\WebKit\WebCore\bridge\npapi.h"
+            )
+            $src = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if (-not $src) {
+              # Last resort: recursive search
+              $found = Get-ChildItem $cr -Recurse -Filter npapi.h -File `
+                         -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($found) { $src = $found.FullName }
+            }
+            if (-not $src) {
+              throw "npapi.h not found anywhere in $cr"
+            }
+            Copy-Item $src "$wtkBindings\npapi.h"
+            Write-Host "provided npapi.h for WebKit bindings from $src"
+          }
+
           # Build tools Chromium expects under third_party\cygwin\bin
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
