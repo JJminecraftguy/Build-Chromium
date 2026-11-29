@@ -2116,6 +2116,15 @@ jobs:
 
           Remove-Item "$derived\CSSPropertyNames.h" -Force -ErrorAction SilentlyContinue
           Remove-Item "$derived\CSSValueKeywords.h" -Force -ErrorAction SilentlyContinue
+          $derived = "Hammer\webkit\V8Bindings\DerivedSources"
+
+          Write-Host "=== CSS_PROP_ entries ==="
+          Select-String -Path "$derived\CSSPropertyNames.h" `
+            -Pattern "CSS_PROP_"
+
+          Write-Host "=== CSS_VAL_ entries ==="
+          Select-String -Path "$derived\CSSValueKeywords.h" `
+            -Pattern "CSS_VAL_"
           $ErrorActionPreference = 'Continue'
           Set-Location "$env:GITHUB_WORKSPACE\chromium\build"
           & $env:PYTHON $env:SCONS_PY -j4 build_component=chrome os=win32 2>&1 |
