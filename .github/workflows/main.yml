@@ -1211,36 +1211,74 @@ jobs:
 
 
           def patch_idl_parser_diagnostics():
-              """Report GCC pipe failures and missing IDL document objects."""
+              """Capture GCC errors and diagnose missing IDL document objects."""
 
               rel = 'webkit/port/bindings/scripts/IDLParser.pm'
               text = read(rel)
               eol = eol_of(text)
 
-              # 1. Check the exit status of the GCC preprocessor pipe.
-              old = '    my @documentContent = <FILE>;' + eol + \
-                    '    close FILE;'
+              # 1. Capture GCC stderr and print the exact preprocessing command.
+              old_open = (
+                  '    open FILE, $preprocessor . " " . join(" ", '
+                  '(map { "-D$_" } split(/ /, $defines))) . " ". '
+                  '$fileName ."|" or die "Could not open $fileName";'
+              )
 
-              new = (
+              new_open = (
+                  '    my $command = $preprocessor . " " . join(" ", ' 
+                  '(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
+                  '$fileName . "\\" 2>&1";' + eol +
+                  '    print "IDLParser GCC command: $command\\n" unless $beQuiet;' + eol +
+                  '    open FILE, $command . "|" or die "Could not open $fileName";'
+              )
+
+              if new_open not in text:
+                  if old_open not in text:
+                      raise SystemExit(
+                          'PATCH FAILED: IDLParser open FILE anchor not found')
+                  text = text.replace(old_open, new_open, 1)
+                  log('updated IDLParser to capture GCC stderr')
+              else:
+                  log('GCC stderr capture already patched')
+
+              # 2. Capture preprocessor output and report GCC failures.
+              old_close = (
+                  '    my @documentContent = <FILE>;' + eol +
+                  '    close FILE;'
+              )
+
+              old_close_previous = (
                   '    my @documentContent = <FILE>;' + eol +
                   '    close FILE or die' + eol +
                   '        "IDLParser: GCC preprocessor failed for $fileName (wait status: $?)\\n";'
               )
 
-              if new not in text:
-                  if old not in text:
+              new_close = (
+                  '    my @documentContent = <FILE>;' + eol +
+                  '    unless (close FILE) {' + eol +
+                  '        my $status = $?;' + eol +
+                  '        die "IDLParser: GCC preprocessor failed for $fileName (wait status: $status)\\n" .' + eol +
+                  '            "GCC output:\\n" . join("", @documentContent) . "\\n";' + eol +
+                  '    }'
+              )
+
+              if new_close not in text:
+                  if old_close_previous in text:
+                      text = text.replace(old_close_previous, new_close, 1)
+                  elif old_close in text:
+                      text = text.replace(old_close, new_close, 1)
+                  else:
                       raise SystemExit(
                           'PATCH FAILED: IDLParser FILE close anchor not found')
-                  text = text.replace(old, new, 1)
-                  save(rel, text)
-                  log('added GCC preprocessor exit-status check')
+
+                  log('updated GCC preprocessor failure diagnostics')
               else:
-                  log('GCC preprocessor exit-status check already patched')
+                  log('GCC preprocessor failure diagnostics already patched')
 
-              # 2. Check that parsing actually created an idlDocument.
-              old = '    $document->fileName($fileName);'
+              # 3. Check that parsing actually created an idlDocument.
+              old_document = '    $document->fileName($fileName);'
 
-              new = (
+              new_document = (
                   '    unless (ref($document)) {' + eol +
                   '        die "IDLParser: No module declaration was parsed from $fileName\\n" .' + eol +
                   '            "Preprocessor output contained " . scalar(@documentContent) .' + eol +
@@ -1250,15 +1288,16 @@ jobs:
                   '    $document->fileName($fileName);'
               )
 
-              if new not in text:
-                  if old not in text:
+              if new_document not in text:
+                  if old_document not in text:
                       raise SystemExit(
                           'PATCH FAILED: IDLParser fileName anchor not found')
-                  text = text.replace(old, new, 1)
-                  save(rel, text)
+                  text = text.replace(old_document, new_document, 1)
                   log('added IDL document object validation')
               else:
                   log('IDL document object validation already patched')
+
+              save(rel, text)
 
 
           def patch_scons_main():
