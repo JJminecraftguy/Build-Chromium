@@ -384,6 +384,17 @@ jobs:
           "MSVC_ATLMFC_ROOT=$atl"            | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           'VSINSTALLDIR=C:\Program Files\Microsoft Visual Studio 8' | Out-File $env:GITHUB_ENV -Append -Encoding utf8
 
+          $gitPerl = 'C:\Program Files\Git\usr\share\perl5'
+          if (Test-Path $gitPerl) {
+            $env:PERL5LIB = @(
+              "$gitPerl\core_perl",
+              "$gitPerl\vendor_perl",
+              "$gitPerl\site_perl"
+            ) -join ';'
+            "PERL5LIB=$env:PERL5LIB" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "PERL5LIB=$env:PERL5LIB"
+          }
+
       # ── Source patches: build for legacy Windows without the Vista SDK ─────
       #  * _WIN32_WINNT / WINVER 0x0600 -> 0x0501, Vista SDK search paths removed
       #  * dwmapi.h  -> run-time loading shim (no dwmapi.lib / import)
