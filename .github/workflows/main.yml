@@ -1189,6 +1189,27 @@ jobs:
               log('pointed PERL at C:\\gitwin\\usr\\bin\\perl.exe (junctioned)')
 
 
+          def patch_idl_parser_default():
+              """Set WebKit IDLParser's default preprocessor to MinGW GCC."""
+
+              rel = 'webkit/port/bindings/scripts/IDLParser.pm'
+              text = read(rel)
+
+              old = '$preprocessor = "/usr/bin/gcc -E -P -x c++";'
+              new = '$preprocessor = "C:/mingw64/bin/gcc.exe -E -P -x c++";'
+
+              if new in text:
+                  log('IDLParser default GCC path already patched')
+                  return
+
+              if old not in text:
+                  raise SystemExit(
+                      'PATCH FAILED: IDLParser default preprocessor anchor not found')
+
+              save(rel, text.replace(old, new, 1))
+              log('Changed IDLParser default to C:/mingw64/bin/gcc.exe')
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -1664,6 +1685,7 @@ jobs:
               patch_url_shortcut_cci()
               patch_winsock_includes()
               patch_perl_path()
+              patch_idl_parser_default()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
