@@ -29,7 +29,7 @@ permissions:
 env:
   CHROMIUM_SHA: 4db48af7ca622fe2b6d521abd7116f76e3d9ecb1
   MSVC_VERSION: "14.00.50727.762"
-  TOOLCHAIN_CACHE_KEY: toolchain-v2
+  TOOLCHAIN_CACHE_KEY: toolchain-v3
   DEPS_CACHE_KEY: deps-v5
 
 jobs:
@@ -123,7 +123,7 @@ jobs:
           }
 
           if (-not (Test-Path tools-cache\winflexbison)) {
-            Exec curl.exe -fL --retry 3 -o "$tmp\winflexbison.zip" https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip
+            Exec curl.exe -fL --retry 3 -o "$tmp\winflexbison.zip" https://github.com/lexxmark/winflexbison/releases/download/v2.5.26/win_flex_bison-2.5.26.zip
             Exec 7z x "$tmp\winflexbison.zip" -o"tools-cache\winflexbison" -y
             $bison = Get-ChildItem tools-cache\winflexbison -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
             if (-not $bison) { throw 'no bison executable found in win_flex_bison package' }
@@ -1804,7 +1804,7 @@ jobs:
                   anchor,
                   "",
                   "    # " + marker + ": inherit an externally provisioned MSVC.",
-                  "    for _var in ('INCLUDE', 'LIB', 'BISON_PKGDATADIR', 'M4'):",
+                  "    for _var in ('INCLUDE', 'LIB', 'BISON_PKGDATADIR'):",
                   "        _val = os.environ.get(_var)",
                   "        if _val:",
                   "            env['ENV'][_var] = _val",
