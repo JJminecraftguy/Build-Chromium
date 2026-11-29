@@ -295,6 +295,16 @@ jobs:
           $ws = $env:GITHUB_WORKSPACE
           $cr = "$ws\chromium"
 
+          $gitWin = 'C:\gitwin'
+          if (-not (Test-Path "$gitWin\usr\bin\perl.exe")) {
+            if (Test-Path $gitWin) { Remove-Item $gitWin -Recurse -Force -ErrorAction SilentlyContinue }
+            cmd /c "mklink /J `"$gitWin`" `"C:\Program Files\Git`"" | Out-Null
+            if (-not (Test-Path "$gitWin\usr\bin\perl.exe")) {
+              throw "junction $gitWin -> C:\Program Files\Git failed"
+            }
+            Write-Host "created junction $gitWin -> C:\Program Files\Git"
+          }
+
           function Link($Path, $Target) {
             if (-not (Test-Path $Target)) { throw "link target missing: $Target" }
             if (Test-Path -LiteralPath $Path) {
@@ -1038,28 +1048,26 @@ jobs:
                   log('    ' + p)
 
 
-          def patch_perl_path():
-              """Chromium invokes third_party/cygwin/bin/perl.exe, which the
-              build setup copies from Git for Windows' usr/bin. Git's perl is
-              an MSYS binary that resolves @INC (/usr/lib/perl5/..., etc.)
-              relative to the MSYS root it derives from msys-2.0.dll's
-              location. Moving it to third_party/cygwin/bin breaks that root
-              detection, so strict.pm and friends become unreachable.
-              Reference the original C:\\Program Files\\Git\\usr\\bin\\perl.exe
-              instead; that tree is on every windows runner and always works."""
+           def patch_perl_path():
+              """Chromium invokes third_party/cygwin/bin/perl.exe via cmd.exe.
+              The original git perl is at C:\\Program Files\\Git\\usr\\bin\\,
+              and cmd.exe splits on the space. Use the junction created in
+              Prepare source tree at C:\\gitwin (no spaces); MSYS still finds
+              @INC because C:\\gitwin\\usr\\ is populated via the junction."""
               rel = 'build/SConscript.main'
               text = read(rel)
-              old = "PERL = '$CYGWIN_BIN_DIR/perl.exe',"
-              new = ("PERL = r'C:\\Program Files\\Git\\usr\\bin\\perl.exe',  "
-                     "# legacy-build: use Git's perl in place")
-              if new in text:
+              marker = 'legacy-build: junctioned Git perl'
+              if marker in text:
                   log('perl path already patched')
                   return
+              old = "PERL = '$CYGWIN_BIN_DIR/perl.exe',"
+              new = ("PERL = r'C:\\gitwin\\usr\\bin\\perl.exe',  "
+                     "# " + marker)
               if old not in text:
                   raise SystemExit('PATCH FAILED: PERL anchor not found in '
                                    'SConscript.main')
               save(rel, text.replace(old, new, 1))
-              log('pointed PERL at Git for Windows perl in place')
+              log('pointed PERL at C:\\gitwin\\usr\\bin\\perl.exe (junctioned)')
 
 
           def patch_scons_main():
