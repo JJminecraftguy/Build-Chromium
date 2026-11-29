@@ -29,7 +29,7 @@ permissions:
 env:
   CHROMIUM_SHA: 4db48af7ca622fe2b6d521abd7116f76e3d9ecb1
   MSVC_VERSION: "14.00.50727.762"
-  TOOLCHAIN_CACHE_KEY: toolchain-v1
+  TOOLCHAIN_CACHE_KEY: toolchain-v2
   DEPS_CACHE_KEY: deps-v5
 
 jobs:
@@ -122,13 +122,15 @@ jobs:
             if (-not (Test-Path msvc8-atlmfc\atlmfc\include\atlbase.h)) { throw 'atlbase.h missing after ATL/MFC download' }
           }
 
-          # bison (win_flex_bison 2.5.24): keep the whole package, bison needs its data dir
           if (-not (Test-Path tools-cache\winflexbison)) {
-            Exec curl.exe -fL --retry 3 -o "$tmp\winflexbison.zip" https://downloads.sourceforge.net/project/winflexbison/old_versions/win_flex_bison-2.5.24.zip
+            Exec curl.exe -fL --retry 3 -o "$tmp\winflexbison.zip" https://github.com/lexxmark/winflexbison/releases/download/v2.5.25/win_flex_bison-2.5.25.zip
             Exec 7z x "$tmp\winflexbison.zip" -o"tools-cache\winflexbison" -y
             $bison = Get-ChildItem tools-cache\winflexbison -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
             if (-not $bison) { throw 'no bison executable found in win_flex_bison package' }
+            $m4 = Get-ChildItem tools-cache\winflexbison -Recurse -Include m4.exe | Select-Object -First 1
+            if (-not $m4) { throw '2.5.25 package has no m4.exe; the download may be stale or the release changed' }
             Write-Host "bison: $($bison.FullName)"
+            Write-Host "m4:    $($m4.FullName)"
           }
 
       - name: Save toolchain extras
