@@ -337,6 +337,15 @@ jobs:
           # this, perl exits STATUS_DLL_NOT_FOUND (0xC0000135,
           # Error -1073741515) when the WebKit pcre/dftables rule runs it.
           Copy-Item "$gitBin\*.dll" "$bin\" -Force
+          $gitUsr = 'C:\Program Files\Git\usr'
+          if (Test-Path "$gitUsr\lib\perl5") {
+            New-Item -ItemType Directory -Force "$cr\third_party\cygwin\usr\lib" | Out-Null
+            Copy-Item "$gitUsr\lib\perl5" "$cr\third_party\cygwin\usr\lib\perl5" `
+              -Recurse -Force
+            Write-Host "copied perl5 module tree ($( (Get-ChildItem "$cr\third_party\cygwin\usr\lib\perl5" -Recurse -File | Measure-Object).Count ) files)"
+          } else {
+            throw 'C:\Program Files\Git\usr\lib\perl5 is missing on the runner'
+          }
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
           $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
@@ -383,17 +392,6 @@ jobs:
           "LIB=$lib"                         | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "MSVC_ATLMFC_ROOT=$atl"            | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           'VSINSTALLDIR=C:\Program Files\Microsoft Visual Studio 8' | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-
-          $gitPerl = 'C:\Program Files\Git\usr\share\perl5'
-          if (Test-Path $gitPerl) {
-            $env:PERL5LIB = @(
-              "$gitPerl\core_perl",
-              "$gitPerl\vendor_perl",
-              "$gitPerl\site_perl"
-            ) -join ';'
-            "PERL5LIB=$env:PERL5LIB" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-            Write-Host "PERL5LIB=$env:PERL5LIB"
-          }
 
       # ── Source patches: build for legacy Windows without the Vista SDK ─────
       #  * _WIN32_WINNT / WINVER 0x0600 -> 0x0501, Vista SDK search paths removed
