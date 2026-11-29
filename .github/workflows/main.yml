@@ -1556,11 +1556,11 @@ jobs:
 
               my @names = ();
 
+              print STDERR "=== First 40 preprocessed lines ===\n";
+              my $shown = 0;
+
               while (<NAMES>) {
-                  next if (m/#/);
-                  next if (m/^[ \t]*$/);
-                  s/-/_/g;
-                  chomp $_;
+                  print STDERR $_ if $shown++ < 40;
                   push(@names, $_);
               }
 
