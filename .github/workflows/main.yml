@@ -2112,7 +2112,7 @@ jobs:
 
       - name: Build Chromium
         run: |
-          $derived = "chromium\Hammer\webkit\V8Bindings\DerivedSources"
+          $derived = "chromium/build/Hammer/webkit/V8Bindings/DerivedSources/"
 
           Write-Host "=== Checking generated directory ==="
           Write-Host "Path: $derived"
