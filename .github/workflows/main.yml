@@ -1360,6 +1360,61 @@ jobs:
               for p in patched:
                   log('    ' + p)
 
+
+          def patch_shell_line_endings():
+              """The Windows runner's git config converts text files to CRLF on
+              checkout. The WebKit build runs .sh scripts via sh, and modern sh
+              chokes on '\\r' ('set $-ex\\r': invalid option). Convert every
+              .sh file in the working tree to LF."""
+              converted = []
+              for dp, dn, fn in os.walk(ROOT):
+                  dn[:] = [d for d in dn if d not in ('.git', 'obj', 'Hammer')]
+                  for f in fn:
+                      if not f.endswith('.sh'):
+                          continue
+                      path = os.path.join(dp, f)
+                      try:
+                          with open(path, 'rb') as fh:
+                              data = fh.read()
+                      except OSError:
+                          continue
+                      if b'\r\n' not in data:
+                          continue
+                      rel = os.path.relpath(path, ROOT).replace('\\', '/')
+                      _orig.setdefault(rel, data.decode('latin-1'))
+                      with open(path, 'wb') as fh:
+                          fh.write(data.replace(b'\r\n', b'\n'))
+                      converted.append(rel)
+              log('converted .sh files to LF: %d' % len(converted))
+              for p in converted[:15]:
+                  log('    ' + p)
+              if len(converted) > 15:
+                  log('    ... (%d more)' % (len(converted) - 15))
+
+
+          def patch_installer_util_defines():
+              """chrome/installer/util/SConscript has a missing comma in
+              CPPDEFINES: 'CHROME_PNG_WRITE_SUPPORT' 'U_STATIC_IMPLEMENTATION'
+              concatenates to one string, dropping both defines. Without
+              U_STATIC_IMPLEMENTATION, ICU headers in l10n_string_util.cc and
+              version.cc declare their functions as dllimport, which fails at
+              link against the static icu.lib. Restore the comma."""
+              rel = 'chrome/installer/util/SConscript'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  return
+              text = read(rel)
+              if '_U_STATIC_IMPLEMENTATION_FIXED' in text:
+                  return
+              pat = re.compile(
+                  r"(['\"]CHROME_PNG_WRITE_SUPPORT['\"])([ \t]*\r?\n)"
+                  r"([ \t]*['\"]U_STATIC_IMPLEMENTATION['\"])")
+              new, n = pat.subn(r"\1,\2\3  # _U_STATIC_IMPLEMENTATION_FIXED",
+                                text)
+              if n:
+                  save(rel, new)
+                  log('restored missing comma in installer/util CPPDEFINES')
+
+
           # --------------------------------------------------------------------------
           def write_patch_artifact():
               if not _orig:
@@ -1456,6 +1511,8 @@ jobs:
               patch_vista_users()
               patch_vista_sdk_error()
               patch_google_update_settings_refs()
+              patch_shell_line_endings()
+              patch_installer_util_defines()
               write_patch_artifact()
               check_python24_syntax()
               log('done')
