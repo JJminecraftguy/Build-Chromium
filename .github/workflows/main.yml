@@ -1224,8 +1224,7 @@ jobs:
               new = (
                   '    my @documentContent = <FILE>;' + eol +
                   '    close FILE or die' + eol +
-                  '        "IDLParser: GCC preprocessor failed for $fileName "' + eol +
-                  '        . "(wait status: $?)\\n";'
+                  '        "IDLParser: GCC preprocessor failed for $fileName (wait status: $?)\\n";'
               )
 
               if new not in text:
@@ -1243,12 +1242,9 @@ jobs:
 
               new = (
                   '    unless (ref($document)) {' + eol +
-                  '        die "IDLParser: No module declaration was parsed "' + eol +
-                  '            . "from $fileName\\n" +' + eol +
-                  '            . "Preprocessor output contained " +' + eol +
-                  '            . scalar(@documentContent) +' + eol +
-                  '            . " lines.\\n" +' + eol +
-                  '            . "Check GCC preprocessing output and IDL contents.\\n";' + eol +
+                  '        die "IDLParser: No module declaration was parsed from $fileName\\n" .' + eol +
+                  '            "Preprocessor output contained " . scalar(@documentContent) .' + eol +
+                  '            " lines.\\nCheck GCC preprocessing output and IDL contents.\\n";' + eol +
                   '    }' + eol +
                   eol +
                   '    $document->fileName($fileName);'
