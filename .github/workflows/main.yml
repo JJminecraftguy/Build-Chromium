@@ -1210,6 +1210,61 @@ jobs:
               log('Changed IDLParser default to C:/mingw64/bin/gcc.exe')
 
 
+          def patch_idl_parser_diagnostics():
+              """Report GCC pipe failures and missing IDL document objects."""
+
+              rel = 'webkit/port/bindings/scripts/IDLParser.pm'
+              text = read(rel)
+              eol = eol_of(text)
+
+              # 1. Check the exit status of the GCC preprocessor pipe.
+              old = '    my @documentContent = <FILE>;' + eol + \
+                    '    close FILE;'
+
+              new = (
+                  '    my @documentContent = <FILE>;' + eol +
+                  '    close FILE or die' + eol +
+                  '        "IDLParser: GCC preprocessor failed for $fileName "' + eol +
+                  '        . "(wait status: $?)\\n";'
+              )
+
+              if new not in text:
+                  if old not in text:
+                      raise SystemExit(
+                          'PATCH FAILED: IDLParser FILE close anchor not found')
+                  text = text.replace(old, new, 1)
+                  save(rel, text)
+                  log('added GCC preprocessor exit-status check')
+              else:
+                  log('GCC preprocessor exit-status check already patched')
+
+              # 2. Check that parsing actually created an idlDocument.
+              old = '    $document->fileName($fileName);'
+
+              new = (
+                  '    unless (ref($document)) {' + eol +
+                  '        die "IDLParser: No module declaration was parsed "' + eol +
+                  '            . "from $fileName\\n" +' + eol +
+                  '            . "Preprocessor output contained " +' + eol +
+                  '            . scalar(@documentContent) +' + eol +
+                  '            . " lines.\\n" +' + eol +
+                  '            . "Check GCC preprocessing output and IDL contents.\\n";' + eol +
+                  '    }' + eol +
+                  eol +
+                  '    $document->fileName($fileName);'
+              )
+
+              if new not in text:
+                  if old not in text:
+                      raise SystemExit(
+                          'PATCH FAILED: IDLParser fileName anchor not found')
+                  text = text.replace(old, new, 1)
+                  save(rel, text)
+                  log('added IDL document object validation')
+              else:
+                  log('IDL document object validation already patched')
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -1686,6 +1741,7 @@ jobs:
               patch_winsock_includes()
               patch_perl_path()
               patch_idl_parser_default()
+              patch_idl_parser_diagnostics()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
