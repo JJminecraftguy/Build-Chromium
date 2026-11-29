@@ -1470,28 +1470,98 @@ jobs:
 
 
           def patch_make_names_gcc():
-              """Replace the Unix GCC path in WebKit's make_names.pl."""
+              """Make WebKit make_names.pl use GCC through a temporary file."""
 
               rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
               text = read(rel)
 
-              old = '/usr/bin/gcc'
-              new = 'C:/mingw64/bin/gcc.exe'
+              eol = eol_of(text)
+              norm = text.replace('\r\n', '\n')
 
-              if new in text:
-                  log('make_names.pl already uses Windows GCC')
-                  return
+              old_default = 'my $preprocessor = "/usr/bin/gcc -E -P -x c++";'
+              new_default = 'my $preprocessor = "C:/mingw64/bin/gcc.exe -E -P -x c++";'
 
-              if old not in text:
+              if old_default in norm:
+                  norm = norm.replace(old_default, new_default, 1)
+                  log('Patched make_names.pl GCC executable path')
+              elif new_default not in norm:
                   raise SystemExit(
-                      'PATCH FAILED: /usr/bin/gcc not found in make_names.pl'
+                      'PATCH FAILED: make_names.pl GCC default not found'
                   )
 
-              text = text.replace(old, new)
+              if '$preprocessedFile = "$namesFile.preprocessed"' in norm:
+                  log('make_names.pl already uses temporary-file preprocessing')
+              else:
+                  start_marker = 'sub readNames\n{'
+                  end_marker = '\nsub printMacros'
 
-              save(rel, text)
+                  start = norm.find(start_marker)
+                  end = norm.find(end_marker, start + len(start_marker))
 
-              log('Patched make_names.pl to use C:/mingw64/bin/gcc.exe')
+                  if start < 0 or end < 0:
+                      raise SystemExit(
+                          'PATCH FAILED: make_names.pl readNames() function not found'
+                      )
+
+                  replacement = r'''sub readNames
+          {
+              my $namesFile = shift;
+
+              my $preprocessedFile = "$namesFile.preprocessed";
+
+              my $command = $preprocessor;
+
+              if ($extraDefines ne "0") {
+                  $command .= " -D" . join(" -D", split(" ", $extraDefines));
+              }
+
+              $command .= ' "' . $namesFile . '" -o "' .
+                          $preprocessedFile . '"';
+
+              my $status = system($command);
+
+              die "GCC preprocessing failed for $namesFile (status: $status)"
+                  if ($status != 0);
+
+              open(NAMES, "<", $preprocessedFile)
+                  or die "Failed to open preprocessed file: $preprocessedFile";
+
+              my @names = ();
+
+              while (<NAMES>) {
+                  next if (m/#/);
+                  next if (m/^[ \t]*$/);
+                  s/-/_/g;
+                  chomp $_;
+                  push @names, $_;
+              }
+
+              close(NAMES);
+
+              unlink($preprocessedFile);
+
+              die "Failed to read names from file: $namesFile"
+                  unless (scalar(@names));
+
+              return @names;
+          }
+          '''
+
+                  norm = (
+                      norm[:start]
+                      + replacement.rstrip()
+                      + norm[end:]
+                  )
+
+                  log('Replaced make_names.pl readNames() with temporary-file preprocessing')
+
+              if eol != '\n':
+                  norm = norm.replace('\n', eol)
+
+              save(rel, norm)
+
+              log('make_names.pl Windows GCC compatibility patch applied')
+
 
 
           def patch_scons_main():
