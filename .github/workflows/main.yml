@@ -222,7 +222,7 @@ jobs:
           }
 
           $icuDepsRev    = 'd4412896c1c91b04183ebd950fef165a87e79cdb'
-          $webkitDepsRev = $env:CHROMIUM_SHA
+          $webkitDepsRev = 'd4412896c1c91b04183ebd950fef165a87e79cdb'
           $depsWork      = Join-Path $tmp 'chromium-deps'
 
           if (-not (Test-Path src\third_party\icu38)) {
