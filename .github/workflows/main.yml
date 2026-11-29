@@ -1315,6 +1315,40 @@ jobs:
                   log('    ' + p)
 
 
+          def patch_google_update_settings_refs():
+              """chrome/installer/util/SConscript (and possibly other
+              SConscripts) reference google_update_settings.obj as a bare
+              file path, expecting chrome/app/SConscript to have built it.
+              If chrome/app hasn't run yet in a component-filtered build,
+              SCons fails with 'Source ... not found'. Replace the .obj
+              reference with .cc so SCons compiles it locally. /Gy is
+              already in CCFLAGS, so any duplicate object from
+              chrome_app.lib is folded by the linker rather than
+              duplicated."""
+              patched = []
+              for dp, dn, fn in os.walk(ROOT):
+                  dn[:] = [d for d in dn if d not in ('.git', 'Hammer', 'obj')]
+                  for f in fn:
+                      if not f.startswith('SConscript'):
+                          continue
+                      rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                      text = read(rel)
+                      if 'google_update_settings.obj' not in text:
+                          continue
+                      pat = re.compile(
+                          r"(['\"])([^'\"]*google_update_settings)\.obj\1")
+                      new, n = pat.subn(r"\1\2.cc\1", text)
+                      if n:
+                          save(rel, new)
+                          patched.append('%s (%d ref%s)'
+                                         % (rel.replace('\\', '/'), n,
+                                            '' if n == 1 else 's'))
+              log('replaced google_update_settings.obj with .cc in %d file(s):'
+                  % len(patched))
+              for p in patched:
+                  log('    ' + p)
+
+
           # --------------------------------------------------------------------------
           def write_patch_artifact():
               if not _orig:
@@ -1410,6 +1444,7 @@ jobs:
               patch_uniscribe()
               patch_vista_users()
               patch_vista_sdk_error()
+              patch_google_update_settings_refs()
               write_patch_artifact()
               check_python24_syntax()
               log('done')
