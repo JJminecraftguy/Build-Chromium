@@ -427,7 +427,12 @@ jobs:
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
           $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
-          if ($data) { Copy-Item $data.FullName "$bin\data" -Recurse -Force }
+          if (-not $data) {
+            throw 'winflexbison data folder not found; bison will fail on m4sugar.m4'
+          }
+          Copy-Item $data.FullName "$bin\data" -Recurse -Force
+          "BISON_PKGDATADIR=$bin\data" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "BISON_PKGDATADIR=$bin\data"
 
           foreach ($f in 'midl.exe', 'midlc.exe') {
             if (-not (Test-Path "$ws\repo\$f")) { throw "$f missing from repo" }
@@ -1793,7 +1798,7 @@ jobs:
                   anchor,
                   "",
                   "    # " + marker + ": inherit an externally provisioned MSVC.",
-                  "    for _var in ('INCLUDE', 'LIB'):",
+                  "    for _var in ('INCLUDE', 'LIB', 'BISON_PKGDATADIR'):",
                   "        _val = os.environ.get(_var)",
                   "        if _val:",
                   "            env['ENV'][_var] = _val",
