@@ -1189,135 +1189,285 @@ jobs:
               log('pointed PERL at C:\\gitwin\\usr\\bin\\perl.exe (junctioned)')
 
 
-          def patch_idl_parser_default():
-              """Set WebKit IDLParser's default preprocessor to MinGW GCC."""
+
+          IDL_PREPROCESSOR_PL = r'''
+          # Fork-free replacement for gcc -E -P -x c++.
+          # WebKit IDL files use a limited set of C preprocessor directives.
+          # This avoids spawning gcc from Windows Perl.
+
+          sub EvaluatePreprocessorCondition {
+              my ($expression, $defs) = @_;
+
+              my @tokens = $expression =~
+                  /(defined|\w+|&&|\|\||[()!])/g;
+
+              my ($parseOr, $parseAnd, $parseNot, $parsePrimary);
+
+              $parsePrimary = sub {
+                  my $token = shift(@tokens);
+                  return 0 unless defined($token);
+
+                  if ($token eq "(") {
+                      my $value = $parseOr->();
+                      shift(@tokens) if (@tokens && $tokens[0] eq ")");
+                      return $value;
+                  }
+
+                  if ($token eq "defined") {
+                      my $name = shift(@tokens);
+
+                      if (defined($name) && $name eq "(") {
+                          $name = shift(@tokens);
+                          shift(@tokens) if (@tokens && $tokens[0] eq ")");
+                      }
+
+                      return (defined($name) && exists($defs->{$name})) ? 1 : 0;
+                  }
+
+                  return $token + 0 if ($token =~ /^\d+$/);
+
+                  if (@tokens && $tokens[0] eq "(") {
+                      my $depth = 0;
+
+                      while (@tokens) {
+                          my $skipped = shift(@tokens);
+                          $depth++ if ($skipped eq "(");
+                          $depth-- if ($skipped eq ")");
+                          last if ($depth == 0);
+                      }
+
+                      return 0;
+                  }
+
+                  my $value = exists($defs->{$token}) ? $defs->{$token} : 0;
+                  return ($value =~ /^\d+$/) ? $value + 0 : 0;
+              };
+
+              $parseNot = sub {
+                  if (@tokens && $tokens[0] eq "!") {
+                      shift(@tokens);
+                      return $parseNot->() ? 0 : 1;
+                  }
+
+                  return $parsePrimary->();
+              };
+
+              $parseAnd = sub {
+                  my $value = $parseNot->();
+
+                  while (@tokens && $tokens[0] eq "&&") {
+                      shift(@tokens);
+                      my $right = $parseNot->();
+                      $value = ($value && $right) ? 1 : 0;
+                  }
+
+                  return $value;
+              };
+
+              $parseOr = sub {
+                  my $value = $parseAnd->();
+
+                  while (@tokens && $tokens[0] eq "||") {
+                      shift(@tokens);
+                      my $right = $parseAnd->();
+                      $value = ($value || $right) ? 1 : 0;
+                  }
+
+                  return $value;
+              };
+
+              my $result = $parseOr->();
+
+              die "Unsupported preprocessor expression: $expression\n"
+                  if (@tokens);
+
+              return $result ? 1 : 0;
+          }
+
+          sub PreprocessIDLFile {
+              my ($fileName, $defines) = @_;
+
+              my %defs;
+
+              foreach my $define (split(/\s+/, $defines)) {
+                  next unless length($define);
+
+                  my ($name, $value) = split(/=/, $define, 2);
+                  $defs{$name} = defined($value) ? $value : 1;
+              }
+
+              local *IDLFILE;
+
+              open(IDLFILE, "<$fileName")
+                  or die "Could not open $fileName";
+
+              binmode(IDLFILE);
+
+              my $text = do {
+                  local $/;
+                  <IDLFILE>
+              };
+
+              close(IDLFILE);
+
+              $text = "" unless defined($text);
+              $text =~ s/\r\n?/\n/g;
+
+              $text =~ s{/\*.*?\*/|//[^\n]*}{ }gs;
+
+              my @output;
+              my @stack;
+              my $active = 1;
+
+              foreach my $line (split(/\n/, $text)) {
+
+                  if ($line =~ /^\s*#\s*(\w+)\s*(.*?)\s*$/) {
+
+                      my ($directive, $argument) = ($1, $2);
+
+                      if ($directive eq "if" ||
+                          $directive eq "ifdef" ||
+                          $directive eq "ifndef") {
+
+                          my $condition = 0;
+
+                          if ($active) {
+                              if ($directive eq "if") {
+                                  $condition =
+                                      EvaluatePreprocessorCondition(
+                                          $argument, \%defs);
+
+                              } elsif ($directive eq "ifdef") {
+                                  $condition =
+                                      exists($defs{$argument}) ? 1 : 0;
+
+                              } else {
+                                  $condition =
+                                      exists($defs{$argument}) ? 0 : 1;
+                              }
+                          }
+
+                          push(@stack, {
+                              parentActive => $active,
+                              taken => $condition
+                          });
+
+                          $active = ($active && $condition) ? 1 : 0;
+
+                      } elsif ($directive eq "elif") {
+
+                          my $state = $stack[-1]
+                              or die "#elif without #if in $fileName\n";
+
+                          if ($state->{parentActive} && !$state->{taken}) {
+                              my $condition =
+                                  EvaluatePreprocessorCondition(
+                                      $argument, \%defs);
+
+                              $state->{taken} = $condition;
+                              $active = $condition;
+                          } else {
+                              $active = 0;
+                          }
+
+                      } elsif ($directive eq "else") {
+
+                          my $state = $stack[-1]
+                              or die "#else without #if in $fileName\n";
+
+                          $active =
+                              ($state->{parentActive} && !$state->{taken})
+                              ? 1 : 0;
+
+                          $state->{taken} = 1;
+
+                      } elsif ($directive eq "endif") {
+
+                          my $state = pop(@stack)
+                              or die "#endif without #if in $fileName\n";
+
+                          $active = $state->{parentActive};
+
+                      } elsif ($active && $directive eq "define") {
+
+                          if ($argument =~ /^(\w+)(?:\s+(.*))?$/) {
+                              $defs{$1} = defined($2) ? $2 : "";
+                          }
+
+                      } elsif ($active && $directive eq "undef") {
+
+                          delete($defs{$argument});
+                      }
+
+                      next;
+                  }
+
+                  push(@output, "$line\n") if ($active);
+              }
+
+              die "Unterminated #if in $fileName\n" if (@stack);
+
+              return @output;
+          }
+
+          '''
+
+
+          def patch_idl_parser_preprocessor():
+              """Replace external GCC preprocessing with an in-Perl implementation."""
 
               rel = 'webkit/port/bindings/scripts/IDLParser.pm'
               text = read(rel)
 
-              old = '$preprocessor = "/usr/bin/gcc -E -P -x c++";'
-              new = '$preprocessor = "C:/mingw64/bin/gcc.exe -E -P -x c++";'
-
-              if new in text:
-                  log('IDLParser default GCC path already patched')
+              if 'PreprocessIDLFile' in text:
+                  log('IDLParser already preprocesses in Perl')
                   return
 
-              if old not in text:
-                  raise SystemExit(
-                      'PATCH FAILED: IDLParser default preprocessor anchor not found')
-
-              save(rel, text.replace(old, new, 1))
-              log('Changed IDLParser default to C:/mingw64/bin/gcc.exe')
-
-
-          def patch_idl_parser_diagnostics():
-              """Capture GCC errors and diagnose missing IDL document objects."""
-
-              rel = 'webkit/port/bindings/scripts/IDLParser.pm'
-              text = read(rel)
               eol = eol_of(text)
+              norm = text.replace('\r\n', '\n')
 
-              # 1. Replace line 75 (the original open FILE statement).
-              lines = text.splitlines()
-
-              if len(lines) < 75:
-                  raise SystemExit(
-                      'PATCH FAILED: IDLParser.pm has fewer than 75 lines')
-
-              expected = (
+              old = (
                   '    open FILE, $preprocessor . " " . join(" ", '
                   '(map { "-D$_" } split(/ /, $defines))) . " ". '
-                  '$fileName . "|" or die "Could not open $fileName";'
+                  '$fileName . "|" or die "Could not open $fileName";\n'
+                  '    my @documentContent = <FILE>;\n'
+                  '    close FILE;\n'
               )
 
-              if 'my $command = $preprocessor' not in text:
-                  # Line numbers are 1-based; Python indexes are 0-based.
-                  index = 74
+              marker = (
+                  "# Returns the parsed 'idlDocument'\n"
+                  "sub Parse"
+              )
 
-                  if 'open FILE' not in lines[index]:
-                      raise SystemExit(
-                          'PATCH FAILED: line 75 is not the expected open FILE statement: '
-                          + lines[index])
-
-                  indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
-
-                  lines[index] = (
-                      indent + 'my $command = $preprocessor . " " . join(" ", '
-                      '(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
-                      '$fileName . "\\" 2>&1";'
+              if old not in norm:
+                  raise SystemExit(
+                      'PATCH FAILED: IDLParser original GCC invocation not found'
                   )
 
-                  lines.insert(
-                      index + 1,
-                      indent + 'print "IDLParser GCC command: $command\\n" unless $beQuiet;'
-                  )
-                  lines.insert(
-                      index + 2,
-                      indent + 'open FILE, $command . "|" or die "Could not open $fileName";'
+              if marker not in norm:
+                  raise SystemExit(
+                      'PATCH FAILED: IDLParser Parse() insertion point not found'
                   )
 
-                  text = eol.join(lines) + eol
-                  log('replaced IDLParser line 75 with GCC stderr capture')
-              else:
-                  log('IDLParser GCC stderr capture already patched')
-
-              # 2. Check the preprocessor exit status and print captured output.
-              old_close = (
-                  '    my @documentContent = <FILE>;' + eol +
-                  '    close FILE;'
+              norm = norm.replace(
+                  old,
+                  '    my @documentContent = PreprocessIDLFile($fileName, $defines);\n',
+                  1
               )
 
-              old_close_previous = (
-                  '    my @documentContent = <FILE>;' + eol +
-                  '    close FILE or die' + eol +
-                  '        "IDLParser: GCC preprocessor failed for $fileName (wait status: $?)\\n";'
+              norm = norm.replace(
+                  marker,
+                  IDL_PREPROCESSOR_PL + marker,
+                  1
               )
 
-              new_close = (
-                  '    my @documentContent = <FILE>;' + eol +
-                  '    unless (close FILE) {' + eol +
-                  '        my $status = $?;' + eol +
-                  '        die "IDLParser: GCC preprocessor failed for $fileName (wait status: $status)\\n" .' + eol +
-                  '            "GCC output:\\n" . join("", @documentContent) . "\\n";' + eol +
-                  '    }'
-              )
+              if eol != '\n':
+                  norm = norm.replace('\n', eol)
 
-              if new_close not in text:
-                  if old_close_previous in text:
-                      text = text.replace(old_close_previous, new_close, 1)
-                  elif old_close in text:
-                      text = text.replace(old_close, new_close, 1)
-                  else:
-                      raise SystemExit(
-                          'PATCH FAILED: IDLParser FILE close statement not found')
+              save(rel, norm)
 
-                  log('added GCC preprocessor failure diagnostics')
-              else:
-                  log('GCC preprocessor failure diagnostics already patched')
+              log('IDLParser now uses its internal Perl preprocessor')
 
-              # 3. Detect cases where no IDL module was parsed.
-              old_document = '    $document->fileName($fileName);'
-
-              new_document = (
-                  '    unless (ref($document)) {' + eol +
-                  '        die "IDLParser: No module declaration was parsed from $fileName\\n" .' + eol +
-                  '            "Preprocessor output contained " . scalar(@documentContent) .' + eol +
-                  '            " lines.\\nCheck GCC preprocessing output and IDL contents.\\n";' + eol +
-                  '    }' + eol + eol +
-                  '    $document->fileName($fileName);'
-              )
-
-              if new_document not in text:
-                  if old_document not in text:
-                      raise SystemExit(
-                          'PATCH FAILED: IDLParser fileName statement not found')
-
-                  text = text.replace(old_document, new_document, 1)
-                  log('added IDL document object validation')
-              else:
-                  log('IDL document object validation already patched')
-
-              save(rel, text)
 
 
           def patch_scons_main():
@@ -1795,8 +1945,7 @@ jobs:
               patch_url_shortcut_cci()
               patch_winsock_includes()
               patch_perl_path()
-              patch_idl_parser_default()
-              patch_idl_parser_diagnostics()
+              patch_idl_parser_preprocessor()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
