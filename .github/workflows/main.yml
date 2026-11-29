@@ -1048,7 +1048,7 @@ jobs:
                   log('    ' + p)
 
 
-           def patch_perl_path():
+          def patch_perl_path():
               """Chromium invokes third_party/cygwin/bin/perl.exe via cmd.exe.
               The original git perl is at C:\\Program Files\\Git\\usr\\bin\\,
               and cmd.exe splits on the space. Use the junction created in
