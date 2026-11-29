@@ -1532,6 +1532,9 @@ jobs:
 
               my $status = system(@command);
 
+              print STDERR "GCC command: @command\n";
+              print STDERR "GCC status: $status\n";
+
               if ($status == -1) {
                   die "Could not execute GCC: $!\n";
               }
