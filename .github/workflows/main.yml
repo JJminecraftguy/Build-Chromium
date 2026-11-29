@@ -341,25 +341,51 @@ jobs:
           if (-not (Test-Path $wtkBindings)) {
             New-Item -ItemType Directory -Force $wtkBindings | Out-Null
           }
-          if (-not (Test-Path "$wtkBindings\npapi.h")) {
-            $candidates = @(
-              "$cr\third_party\npapi\npapi.h",
-              "$cr\third_party\npapi\public\npapi.h",
-              "$cr\webkit\port\bindings\v8\npapi.h",
-              "$cr\third_party\WebKit\WebCore\bridge\npapi.h"
-            )
-            $src = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          $configScript = "$cr\webkit\build\JSConfig\create-config.sh"
+          $needed = @('npapi.h', 'npruntime.h', 'npfunctions.h')  # fallback
+          if (Test-Path $configScript) {
+            $txt = Get-Content $configScript -Raw
+            $parsed = [regex]::Matches($txt, 'bindings/([A-Za-z0-9_]+\.h)') |
+                      ForEach-Object { $_.Groups[1].Value } |
+                      Select-Object -Unique
+            if ($parsed.Count -gt 0) { $needed = $parsed }
+            Write-Host "create-config.sh wants: $($needed -join ', ')"
+          } else {
+            Write-Host "create-config.sh not found at $configScript; using fallback list"
+          }
+
+          # Diagnostic -- if this list is tiny, more headers may need supplying.
+          $present = Get-ChildItem $wtkBindings -File -ErrorAction SilentlyContinue |
+                     Select-Object -ExpandProperty Name
+          Write-Host "bindings/ currently contains: $($present -join ', ')"
+
+          $sourceDirs = @(
+            "$cr\third_party\npapi",
+            "$cr\third_party\npapi\public",
+            "$cr\webkit\port\bindings\v8",
+            "$cr\webkit\port\bindings\v8\include",
+            "$cr\third_party\WebKit\WebCore\bridge"
+          )
+
+          foreach ($h in $needed) {
+            $dst = "$wtkBindings\$h"
+            if (Test-Path $dst) { continue }
+            $src = $null
+            foreach ($d in $sourceDirs) {
+              if (Test-Path "$d\$h") { $src = "$d\$h"; break }
+            }
             if (-not $src) {
-              # Last resort: recursive search
-              $found = Get-ChildItem $cr -Recurse -Filter npapi.h -File `
-                         -ErrorAction SilentlyContinue | Select-Object -First 1
+              $found = Get-ChildItem $cr -Recurse -Filter $h -File `
+                         -ErrorAction SilentlyContinue |
+                       Select-Object -First 1
               if ($found) { $src = $found.FullName }
             }
             if (-not $src) {
-              throw "npapi.h not found anywhere in $cr"
+              throw "bindings/$h is required by create-config.sh but not found in the tree"
             }
-            Copy-Item $src "$wtkBindings\npapi.h"
-            Write-Host "provided npapi.h for WebKit bindings from $src"
+            Copy-Item $src $dst
+            Write-Host "provided bindings/$h from $src"
           }
 
           # Build tools Chromium expects under third_party\cygwin\bin
