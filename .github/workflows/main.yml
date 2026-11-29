@@ -426,35 +426,22 @@ jobs:
           }
 
           # Build tools Chromium expects under third_party\cygwin\bin
-          $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
-          if (-not $bison) { throw 'bison.exe not found in win_flex_bison package' }
+          $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include win_bison.exe, bison.exe |
+                   Select-Object -First 1
+          if (-not $bison) { throw 'win_bison.exe not found in win_flex_bison package' }
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
 
-          $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data | Select-Object -First 1
+          # bison still reads the m4 macro library from disk at run time
+          # (m4sugar.m4, m4sh.m4, ...), so the data/ folder is still required
+          # even though the m4 executable is now embedded.
+          $data = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Directory -Filter data |
+                  Select-Object -First 1
           if (-not $data) {
             throw 'winflexbison data folder not found; bison will fail on m4sugar.m4'
           }
           Copy-Item $data.FullName "$bin\data" -Recurse -Force
           "BISON_PKGDATADIR=$bin\data" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-
-          # bison.exe shells out to m4 to expand grammar skeletons. The
-          # win_flex_bison archive ships m4.exe next to bison.exe; without it,
-          # bison fails with a bare exit code (3328 / 0xD00) and no message.
-          $m4 = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include m4.exe | Select-Object -First 1
-          if (-not $m4) {
-            Write-Host "tools-cache\winflexbison contains:"
-            Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -File |
-              Where-Object { $_.Extension -in '.exe', '.dll' } |
-              Select-Object -ExpandProperty FullName | Write-Host
-            throw 'm4.exe not found in win_flex_bison package; bison will fail on XPathGrammar.y'
-          }
-          Copy-Item $m4.FullName "$bin\m4.exe" -Force
-          $m4dir = Split-Path $m4.FullName
-          foreach ($dll in Get-ChildItem $m4dir -Filter '*.dll' -ErrorAction SilentlyContinue) {
-            Copy-Item $dll.FullName "$bin\$($dll.Name)" -Force
-          }
-          "M4=$bin\m4.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "bison: $bin\bison.exe, m4: $bin\m4.exe"
+          Write-Host "bison: $bin\bison.exe (embedded m4, data at $bin\data)"
 
           foreach ($f in 'midl.exe', 'midlc.exe') {
             if (-not (Test-Path "$ws\repo\$f")) { throw "$f missing from repo" }
