@@ -1818,7 +1818,7 @@ jobs:
                   anchor,
                   "",
                   "    # " + marker + ": inherit an externally provisioned MSVC.",
-                  "    for _var in ('INCLUDE', 'LIB', 'BISON_PKGDATADIR'):",
+                  "    for _var in ('INCLUDE', 'LIB', 'BISON_PKGDATADIR', 'M4'):",
                   "        _val = os.environ.get(_var)",
                   "        if _val:",
                   "            env['ENV'][_var] = _val",
