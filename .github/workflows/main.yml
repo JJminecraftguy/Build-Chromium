@@ -2232,24 +2232,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh cache delete "${{ steps.build-cache.outputs.cache-matched-key }}" --repo "${{ github.repository }}"
 
-      - name: Diagnose WebKit make_names GCC preprocessing
-        shell: pwsh
+      - name: Inspect bison
         run: |
-          $gcc = "C:\mingw64\bin\gcc.exe"
-          $idl = "$env:GITHUB_WORKSPACE\chromium\third_party\WebKit\WebCore\html\HTMLTagNames.in"
-
-          Write-Host "=== GCC version ==="
-          & $gcc --version
-
-          Write-Host "=== Preprocessing HTMLTagNames.in ==="
-          & $gcc -E -x c++ $idl -o "$env:RUNNER_TEMP\HTMLTagNames.preprocessed"
-
-          Write-Host "GCC exit code: $LASTEXITCODE"
-
-          if (Test-Path "$env:RUNNER_TEMP\HTMLTagNames.preprocessed") {
-              Write-Host "=== Preprocessed output ==="
-              Get-Content "$env:RUNNER_TEMP\HTMLTagNames.preprocessed" -TotalCount 100
-          }
+          $b = "$env:GITHUB_WORKSPACE\chromium\third_party\cygwin\bin\bison.exe"
+          if (-not (Test-Path $b)) { throw "bison.exe missing at $b" }
+          Write-Host "path:   $b"
+          Write-Host "size:   $((Get-Item $b).Length) bytes"
+          Write-Host "sha256: $((Get-FileHash $b -Algorithm SHA256).Hash)"
+          & $b --version
+          Write-Host "exit:   $LASTEXITCODE"
 
       - name: Build Chromium
         run: |
