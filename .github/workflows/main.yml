@@ -2115,7 +2115,7 @@ jobs:
 
       - name: Build Chromium
         run: |
-          $derived = "Hammer\webkit\V8Bindings\DerivedSources"
+          $derived = "chromium\Hammer\webkit\V8Bindings\DerivedSources"
 
           Write-Host "=== Checking generated directory ==="
           Write-Host "Path: $derived"
@@ -2135,6 +2135,34 @@ jobs:
                 -Pattern "CSS_VAL_"
           } else {
               Write-Host "CSSValueKeywords.h does not exist"
+          }
+          $gcc = "C:\mingw64\bin\gcc.exe"
+          $inputFile = "chromium\third_party\WebKit\WebCore\html\HTMLTagNames.in"
+          $outputFile = "$env:RUNNER_TEMP\HTMLTagNames.preprocessed"
+
+          Write-Host "=== Testing GCC preprocessing directly ==="
+          Write-Host "GCC: $gcc"
+          Write-Host "Input: $inputFile"
+
+          if (!(Test-Path $gcc)) {
+              throw "GCC executable does not exist"
+          }
+
+          if (!(Test-Path $inputFile)) {
+              throw "HTMLTagNames.in does not exist"
+          }
+
+          & $gcc -E -P -x c++ $inputFile -o $outputFile 2>&1 |
+              ForEach-Object { Write-Host $_ }
+
+          $gccExit = $LASTEXITCODE
+
+          Write-Host "GCC exit code: $gccExit"
+          Write-Host "Output file exists: $(Test-Path $outputFile)"
+
+          if (Test-Path $outputFile) {
+              Write-Host "=== First 40 output lines ==="
+              Get-Content $outputFile -TotalCount 40
           }
           $ErrorActionPreference = 'Continue'
           Set-Location "$env:GITHUB_WORKSPACE\chromium\build"
