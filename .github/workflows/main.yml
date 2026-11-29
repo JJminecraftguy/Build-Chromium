@@ -30,7 +30,7 @@ env:
   CHROMIUM_SHA: 4db48af7ca622fe2b6d521abd7116f76e3d9ecb1
   MSVC_VERSION: "14.00.50727.762"
   TOOLCHAIN_CACHE_KEY: toolchain-v1
-  DEPS_CACHE_KEY: deps-v4
+  DEPS_CACHE_KEY: deps-v5
 
 jobs:
   build:
@@ -41,6 +41,16 @@ jobs:
         shell: pwsh
 
     steps:
+      # GitHub's Windows runners default to core.autocrlf=true, which makes every
+      # `git checkout` write CRLF. The WebKit generator scripts chomp only "\n", so
+      # blank lines in CSSPropertyNames.in / CSSValueKeywords.in became bogus
+      # CSS_PROP_/CSS_VAL_ entries. Chromium's git history is LF; keep it that way.
+      - name: Keep LF line endings in all checkouts
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          Write-Host "core.autocrlf = $(git config --global --get core.autocrlf)"
+
       # ── Repo files (midl.exe) ──────────────────────────────────────────────
       - name: Checkout this repository
         uses: actions/checkout@v4
@@ -291,7 +301,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: chromium
-          key: chromium-${{ env.CHROMIUM_SHA }}
+          key: chromium-lf-${{ env.CHROMIUM_SHA }}
 
       - name: Fetch Chromium
         if: steps.chromium.outputs.cache-hit != 'true'
@@ -311,7 +321,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: chromium
-          key: chromium-${{ env.CHROMIUM_SHA }}
+          key: chromium-lf-${{ env.CHROMIUM_SHA }}
 
       # ── Assemble the source tree ───────────────────────────────────────────
       - name: Prepare source tree
@@ -1575,6 +1585,32 @@ jobs:
               log('make_names.pl now uses the shared in-Perl preprocessor')
 
 
+          def patch_css_name_generators():
+              """makeprop.pl and makevalues.pl read CSSPropertyNames.in / CSSValueKeywords.in
+              with chomp, which removes only "\\n". With CRLF input (git on a Windows runner
+              checks files out as CRLF unless core.autocrlf is off) every blank line becomes
+              "\\r", is not skipped, and turns into an enumerator named CSS_PROP_/CSS_VAL_
+              plus a CR, so the generated headers contain duplicate definitions. Strip the
+              CR too; harmless for LF input."""
+              marker = 'legacy-build: CR-tolerant'
+              patched = 0
+              for rel in ('webkit/pending/makeprop.pl', 'webkit/pending/makevalues.pl'):
+                  if not os.path.exists(os.path.join(ROOT, rel)):
+                      log('%s not found; skipping' % rel)
+                      continue
+                  text = read(rel)
+                  if marker in text:
+                      continue
+                  new, n = re.subn(r'(?m)^([ \t]*)chomp \$_;',
+                                   lambda m: m.group(1) + '$_ =~ s/[\\r\\n]+\\z//;  # ' + marker,
+                                   text)
+                  if n < 1:
+                      raise SystemExit('PATCH FAILED: chomp not found in %s' % rel)
+                  save(rel, new)
+                  patched += 1
+              log('made %d CSS name generator script(s) CR-tolerant' % patched)
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -2051,6 +2087,7 @@ jobs:
               patch_winsock_includes()
               patch_perl_path()
               patch_idl_parser_preprocessor()
+              patch_css_name_generators()
               patch_make_names_gcc()
               patch_scons_main()
               patch_scons_v8()
@@ -2091,8 +2128,8 @@ jobs:
             chromium/build/.sconsign.dblite
             src/v8/obj
             src/v8/.sconsign.dblite
-          key: build-${{ github.run_id }}
-          restore-keys: build-
+          key: build-lf-${{ github.run_id }}
+          restore-keys: build-lf-
 
       - name: Drop superseded build cache
         if: ${{ steps.build-cache.outputs.cache-matched-key != '' }}
@@ -2138,7 +2175,7 @@ jobs:
             chromium/build/.sconsign.dblite
             src/v8/obj
             src/v8/.sconsign.dblite
-          key: build-${{ github.run_id }}
+          key: build-lf-${{ github.run_id }}
 
       - name: Upload build log
         if: always()
