@@ -1471,7 +1471,8 @@ jobs:
 
 
           def patch_make_names_gcc():
-              """Use list-form Perl system() for Windows GCC preprocessing."""
+              """Replace make_names.pl's external GCC preprocessing with the
+              same fork-free Perl preprocessor used by IDLParser.pm."""
 
               rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
               text = read(rel)
@@ -1479,17 +1480,23 @@ jobs:
               eol = eol_of(text)
               norm = text.replace('\r\n', '\n')
 
+              # Avoid applying the patch twice.
+              if 'my @preprocessed = PreprocessIDLFile' in norm:
+                  log('make_names.pl already uses the internal Perl preprocessor')
+                  return
+
+              # Verify the original GCC default exists.
               old_default = 'my $preprocessor = "/usr/bin/gcc -E -P -x c++";'
-              new_default = 'my $preprocessor = "C:/mingw64/bin/gcc.exe -E -P -x c++";'
+              new_default = 'my $preprocessor = "";'
 
               if old_default in norm:
                   norm = norm.replace(old_default, new_default, 1)
-                  log('Patched make_names.pl GCC executable path')
               elif new_default not in norm:
                   raise SystemExit(
                       'PATCH FAILED: make_names.pl GCC default not found'
                   )
 
+              # Find readNames().
               start_marker = 'sub readNames\n{'
               end_marker = '\nsub printMacros'
 
@@ -1501,71 +1508,37 @@ jobs:
                       'PATCH FAILED: make_names.pl readNames() not found'
                   )
 
+              # Replace GCC execution with the internal Perl preprocessor.
               replacement = r'''sub readNames
           {
               my $namesFile = shift;
 
-              my $preprocessedFile = "$namesFile.preprocessed";
+              my $defines = $extraDefines;
 
-              my @command = (
-                  "C:/mingw64/bin/gcc.exe",
-                  "-E",
-                  "-P",
-                  "-x",
-                  "c++"
-              );
+              # make_names.pl uses "0" to mean no extra defines.
+              $defines = "" if (!defined($defines) || $defines eq "0");
 
-              if ($extraDefines ne "0") {
-                  push(@command,
-                      map { "-D$_" } split(/\s+/, $extraDefines));
-              }
+              print STDERR
+                  "Running internal Perl preprocessing for $namesFile\n";
 
-              push(@command,
+              my @preprocessed = PreprocessIDLFile(
                   $namesFile,
-                  "-o",
-                  $preprocessedFile
+                  $defines
               );
-
-              unlink($preprocessedFile);
-
-              print STDERR "Running GCC preprocessing for $namesFile\n";
-
-              my $status = system(@command);
-
-              if ($status == -1) {
-                  die "Could not execute GCC: $!\n";
-              }
-
-              if ($status & 127) {
-                  die "GCC terminated by signal " . ($status & 127) .
-                      " for $namesFile\n";
-              }
-
-              my $exitCode = $status >> 8;
-
-              if ($exitCode != 0) {
-                  die "GCC preprocessing failed for $namesFile " .
-                      "(exit code: $exitCode)\n";
-              }
-
-              open(NAMES, "<", $preprocessedFile)
-                  or die "Failed to open preprocessed file: $preprocessedFile";
 
               my @names = ();
 
-              while (<NAMES>) {
-                  next if (m/#/);
-                  next if (m/^[ \t]*$/);
-                  s/-/_/g;
-                  chomp $_;
-                  push(@names, $_);
+              foreach my $line (@preprocessed) {
+                  next if ($line =~ m/#/);
+                  next if ($line =~ m/^[ \t]*$/);
+
+                  $line =~ s/-/_/g;
+                  chomp($line);
+
+                  push(@names, $line);
               }
 
-              close(NAMES);
-
-              unlink($preprocessedFile);
-
-              die "Failed to read names from file: $namesFile"
+              die "Failed to read names from file: $namesFile\n"
                   unless (scalar(@names));
 
               return @names;
@@ -1578,13 +1551,28 @@ jobs:
                   + norm[end:]
               )
 
+              # Insert the shared Perl preprocessor if it is not already present.
+              marker = 'sub readNames\n{'
+
+              if 'sub PreprocessIDLFile' not in norm:
+                  if marker not in norm:
+                      raise SystemExit(
+                          'PATCH FAILED: make_names.pl Perl insertion point not found'
+                      )
+
+                  norm = norm.replace(
+                      marker,
+                      IDL_PREPROCESSOR_PL + marker,
+                      1
+                  )
+
+              # Preserve original line endings.
               if eol != '\n':
                   norm = norm.replace('\n', eol)
 
               save(rel, norm)
 
-              log('make_names.pl now uses list-form GCC execution')
-
+              log('make_names.pl now uses the shared in-Perl preprocessor')
 
 
           def patch_scons_main():
