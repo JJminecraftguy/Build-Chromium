@@ -1469,8 +1469,9 @@ jobs:
               log('IDLParser now uses its internal Perl preprocessor')
 
 
+
           def patch_make_names_gcc():
-              """Make WebKit make_names.pl use GCC through a temporary file."""
+              """Use list-form Perl system() for Windows GCC preprocessing."""
 
               rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
               text = read(rel)
@@ -1489,39 +1490,63 @@ jobs:
                       'PATCH FAILED: make_names.pl GCC default not found'
                   )
 
-              if '$preprocessedFile = "$namesFile.preprocessed"' in norm:
-                  log('make_names.pl already uses temporary-file preprocessing')
-              else:
-                  start_marker = 'sub readNames\n{'
-                  end_marker = '\nsub printMacros'
+              start_marker = 'sub readNames\n{'
+              end_marker = '\nsub printMacros'
 
-                  start = norm.find(start_marker)
-                  end = norm.find(end_marker, start + len(start_marker))
+              start = norm.find(start_marker)
+              end = norm.find(end_marker, start + len(start_marker))
 
-                  if start < 0 or end < 0:
-                      raise SystemExit(
-                          'PATCH FAILED: make_names.pl readNames() function not found'
-                      )
+              if start < 0 or end < 0:
+                  raise SystemExit(
+                      'PATCH FAILED: make_names.pl readNames() not found'
+                  )
 
-                  replacement = r'''sub readNames
+              replacement = r'''sub readNames
           {
               my $namesFile = shift;
 
               my $preprocessedFile = "$namesFile.preprocessed";
 
-              my $command = $preprocessor;
+              my @command = (
+                  "C:/mingw64/bin/gcc.exe",
+                  "-E",
+                  "-P",
+                  "-x",
+                  "c++"
+              );
 
               if ($extraDefines ne "0") {
-                  $command .= " -D" . join(" -D", split(" ", $extraDefines));
+                  push(@command,
+                      map { "-D$_" } split(/\s+/, $extraDefines));
               }
 
-              $command .= ' "' . $namesFile . '" -o "' .
-                          $preprocessedFile . '"';
+              push(@command,
+                  $namesFile,
+                  "-o",
+                  $preprocessedFile
+              );
 
-              my $status = system($command);
+              unlink($preprocessedFile);
 
-              die "GCC preprocessing failed for $namesFile (status: $status)"
-                  if ($status != 0);
+              print STDERR "Running GCC preprocessing for $namesFile\n";
+
+              my $status = system(@command);
+
+              if ($status == -1) {
+                  die "Could not execute GCC: $!\n";
+              }
+
+              if ($status & 127) {
+                  die "GCC terminated by signal " . ($status & 127) .
+                      " for $namesFile\n";
+              }
+
+              my $exitCode = $status >> 8;
+
+              if ($exitCode != 0) {
+                  die "GCC preprocessing failed for $namesFile " .
+                      "(exit code: $exitCode)\n";
+              }
 
               open(NAMES, "<", $preprocessedFile)
                   or die "Failed to open preprocessed file: $preprocessedFile";
@@ -1533,7 +1558,7 @@ jobs:
                   next if (m/^[ \t]*$/);
                   s/-/_/g;
                   chomp $_;
-                  push @names, $_;
+                  push(@names, $_);
               }
 
               close(NAMES);
@@ -1547,20 +1572,18 @@ jobs:
           }
           '''
 
-                  norm = (
-                      norm[:start]
-                      + replacement.rstrip()
-                      + norm[end:]
-                  )
-
-                  log('Replaced make_names.pl readNames() with temporary-file preprocessing')
+              norm = (
+                  norm[:start]
+                  + replacement.rstrip()
+                  + norm[end:]
+              )
 
               if eol != '\n':
                   norm = norm.replace('\n', eol)
 
               save(rel, norm)
 
-              log('make_names.pl Windows GCC compatibility patch applied')
+              log('make_names.pl now uses list-form GCC execution')
 
 
 
