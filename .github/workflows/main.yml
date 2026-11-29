@@ -1218,25 +1218,26 @@ jobs:
               eol = eol_of(text)
 
               # 1. Capture GCC stderr and print the exact preprocessing command.
-              old_open = (
-                  '    open FILE, $preprocessor . " " . join(" ", '
-                  '(map { "-D$_" } split(/ /, $defines))) . " ". '
-                  '$fileName ."|" or die "Could not open $fileName";'
-              )
+              if 'my $command = $preprocessor .' not in text:
+                  pattern = (
+                      r'(?m)^([ \t]*)open FILE, \$preprocessor.*?'
+                      r'or die "Could not open \$fileName";[ \t]*$'
+                  )
 
-              new_open = (
-                  '    my $command = $preprocessor . " " . join(" ", ' 
-                  '(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
-                  '$fileName . "\\" 2>&1";' + eol +
-                  '    print "IDLParser GCC command: $command\\n" unless $beQuiet;' + eol +
-                  '    open FILE, $command . "|" or die "Could not open $fileName";'
-              )
+                  replacement = (
+                      r'\1my $command = $preprocessor . " " . join(" ", '
+                      r'(map { "-D$_" } split(/ /, $defines))) . " \\"" . '
+                      r'$fileName . "\\" 2>&1";' + eol +
+                      r'\1print "IDLParser GCC command: $command\n" unless $beQuiet;' + eol +
+                      r'\1open FILE, $command . "|" or die "Could not open $fileName";'
+                  )
 
-              if new_open not in text:
-                  if old_open not in text:
+                  text, n = re.subn(pattern, replacement, text, count=1)
+
+                  if n != 1:
                       raise SystemExit(
-                          'PATCH FAILED: IDLParser open FILE anchor not found')
-                  text = text.replace(old_open, new_open, 1)
+                          'PATCH FAILED: IDLParser open FILE statement not found')
+
                   log('updated IDLParser to capture GCC stderr')
               else:
                   log('GCC stderr capture already patched')
@@ -1292,6 +1293,7 @@ jobs:
                   if old_document not in text:
                       raise SystemExit(
                           'PATCH FAILED: IDLParser fileName anchor not found')
+
                   text = text.replace(old_document, new_document, 1)
                   log('added IDL document object validation')
               else:
