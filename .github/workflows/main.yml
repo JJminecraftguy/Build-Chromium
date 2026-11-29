@@ -1469,6 +1469,30 @@ jobs:
               log('IDLParser now uses its internal Perl preprocessor')
 
 
+          def patch_make_names_gcc():
+              """Replace the Unix GCC path in WebKit's make_names.pl."""
+
+              rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
+              text = read(rel)
+
+              old = '/usr/bin/gcc'
+              new = 'C:/mingw64/bin/gcc.exe'
+
+              if new in text:
+                  log('make_names.pl already uses Windows GCC')
+                  return
+
+              if old not in text:
+                  raise SystemExit(
+                      'PATCH FAILED: /usr/bin/gcc not found in make_names.pl'
+                  )
+
+              text = text.replace(old, new)
+
+              save(rel, text)
+
+              log('Patched make_names.pl to use C:/mingw64/bin/gcc.exe')
+
 
           def patch_scons_main():
               rel = 'build/SConscript.main'
@@ -1946,6 +1970,7 @@ jobs:
               patch_winsock_includes()
               patch_perl_path()
               patch_idl_parser_preprocessor()
+              patch_make_names_gcc()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
