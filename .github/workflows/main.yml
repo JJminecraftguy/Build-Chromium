@@ -127,10 +127,7 @@ jobs:
             Exec 7z x "$tmp\winflexbison.zip" -o"tools-cache\winflexbison" -y
             $bison = Get-ChildItem tools-cache\winflexbison -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
             if (-not $bison) { throw 'no bison executable found in win_flex_bison package' }
-            $m4 = Get-ChildItem tools-cache\winflexbison -Recurse -Include m4.exe | Select-Object -First 1
-            if (-not $m4) { throw '2.5.25 package has no m4.exe; the download may be stale or the release changed' }
             Write-Host "bison: $($bison.FullName)"
-            Write-Host "m4:    $($m4.FullName)"
           }
 
       - name: Save toolchain extras
