@@ -163,9 +163,20 @@ jobs:
             Where-Object { $_ -match '(^Path = |win_bison|bison\.exe)' } |
             ForEach-Object { Write-Host $_ }
           if ($LASTEXITCODE -ne 0) { throw 'Could not list the downloaded WinFlexBison archive' }
-          if ($archiveListing -notmatch '(?im)^Path = (.+[\\/])?win_bison\.exe$') {
-            throw 'The downloaded ZIP does not contain a win_bison.exe entry; inspect the archive listing above'
+          $bisonEntryFound = $false
+
+          foreach ($line in ($archiveListing -split '\r?\n')) {
+            if ($line.Trim() -eq 'Path = win_bison.exe') {
+              $bisonEntryFound = $true
+              break
+            }
           }
+
+          if (-not $bisonEntryFound) {
+            throw 'The downloaded ZIP does not contain win_bison.exe; inspect the archive listing above'
+          }
+
+          Write-Host 'Confirmed: win_bison.exe exists in the ZIP.'
 
           # Pass the complete -o switch as one quoted native-command argument.
           # This avoids PowerShell argument-tokenization ambiguity on Windows paths.
