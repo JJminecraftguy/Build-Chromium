@@ -1316,15 +1316,15 @@ jobs:
 
 
           def patch_google_update_settings_refs():
-              """chrome/installer/util/SConscript (and possibly other
-              SConscripts) reference google_update_settings.obj as a bare
-              file path, expecting chrome/app/SConscript to have built it.
-              If chrome/app hasn't run yet in a component-filtered build,
-              SCons fails with 'Source ... not found'. Replace the .obj
-              reference with .cc so SCons compiles it locally. /Gy is
-              already in CCFLAGS, so any duplicate object from
-              chrome_app.lib is folded by the linker rather than
-              duplicated."""
+              """chrome/installer/util/SConscript lists
+                '../../app/google_update_settings$OBJSUFFIX'
+              expecting chrome/app/SConscript to have built it, plus
+                'google_update_settings.cc'
+              compiled locally. In a component-filtered build, chrome/app
+              may not have run yet, so the .obj reference fails the graph.
+              The local .cc already provides the symbols, so the
+              $OBJSUFFIX line is redundant. Delete it (rewriting it to .cc
+              would collide with the local one -- same basename)."""
               patched = []
               for dp, dn, fn in os.walk(ROOT):
                   dn[:] = [d for d in dn if d not in ('.git', 'Hammer', 'obj')]
@@ -1333,21 +1333,21 @@ jobs:
                           continue
                       rel = os.path.relpath(os.path.join(dp, f), ROOT)
                       text = read(rel)
-                      if 'google_update_settings.obj' not in text:
+                      if 'google_update_settings' not in text:
                           continue
                       pat = re.compile(
-                          r"(['\"])([^'\"]*google_update_settings)\.obj\1")
-                      new, n = pat.subn(r"\1\2.cc\1", text)
+                          r"(?m)^[ \t]*['\"][^'\"]*google_update_settings"
+                          r"(?:\$OBJSUFFIX|\.obj)['\"],[ \t]*\r?\n")
+                      new, n = pat.subn('', text)
                       if n:
                           save(rel, new)
-                          patched.append('%s (%d ref%s)'
+                          patched.append('%s (removed %d line%s)'
                                          % (rel.replace('\\', '/'), n,
                                             '' if n == 1 else 's'))
-              log('replaced google_update_settings.obj with .cc in %d file(s):'
+              log('removed google_update_settings$OBJSUFFIX line in %d file(s):'
                   % len(patched))
               for p in patched:
                   log('    ' + p)
-
 
           # --------------------------------------------------------------------------
           def write_patch_artifact():
