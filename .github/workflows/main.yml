@@ -1471,7 +1471,8 @@ jobs:
 
 
           def patch_make_names_gcc():
-              """Use Windows GCC with list-form execution for make_names.pl."""
+              """Keep make_names.pl's original pipe-based GCC preprocessing,
+              using the Windows GCC executable."""
 
               rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
               text = read(rel)
@@ -1489,7 +1490,6 @@ jobs:
                       'PATCH FAILED: make_names.pl GCC default not found'
                   )
 
-              # Find readNames().
               start_marker = 'sub readNames\n{'
               end_marker = '\nsub printMacros'
 
@@ -1505,67 +1505,39 @@ jobs:
           {
               my $namesFile = shift;
 
-              my $preprocessedFile = "$namesFile.preprocessed";
-
-              my @command = (
-                  "C:/mingw64/bin/gcc.exe",
-                  "-E",
-                  "-P",
-                  "-x",
-                  "c++"
-              );
+              my $command = $preprocessor;
 
               if ($extraDefines ne "0") {
-                  push(@command,
-                      map { "-D$_" } split(/\s+/, $extraDefines));
+                  $command .= " -D" .
+                      join(" -D", split(/\s+/, $extraDefines));
               }
 
-              push(@command,
-                  $namesFile,
-                  "-o",
-                  $preprocessedFile
-              );
+              $command .= " \"" . $namesFile . "\" |";
 
-              unlink($preprocessedFile);
+              print STDERR "Running GCC preprocessing: $command\n";
 
-              print STDERR "Running GCC preprocessing for $namesFile\n";
-
-              my $status = system(@command);
-
-              print STDERR "GCC command: @command\n";
-              print STDERR "GCC status: $status\n";
-
-              if ($status == -1) {
-                  die "Could not execute GCC: $!\n";
-              }
-
-              if ($status & 127) {
-                  die "GCC terminated by signal " . ($status & 127) .
-                      " for $namesFile\n";
-              }
-
-              my $exitCode = $status >> 8;
-
-              if ($exitCode != 0) {
-                  die "GCC preprocessing failed for $namesFile " .
-                      "(exit code: $exitCode)\n";
-              }
-
-              open(NAMES, "<", $preprocessedFile)
-                  or die "Failed to open preprocessed file: $preprocessedFile";
+              open(NAMES, $command)
+                  or die "Failed to execute GCC for $namesFile: $!";
 
               my @names = ();
 
-              print STDERR "=== First 40 preprocessed lines ===\n";
-              my $shown = 0;
-
               while (<NAMES>) {
-                  print STDERR $_ if $shown++ < 40;
-                  push(@names, $_);
+                  next if (m/#/);
+                  next if (m/^[ \t]*$/);
+                  s/-/_/g;
+                  chomp $_;
+                  push @names, $_;
               }
 
-              close(NAMES);
-              unlink($preprocessedFile);
+              my $closeOk = close(NAMES);
+              my $status = $?;
+
+              if (!$closeOk || $status != 0) {
+                  my $exitCode = $status >> 8;
+
+                  die "GCC preprocessing failed for $namesFile " .
+                      "(exit code: $exitCode)\n";
+              }
 
               die "Failed to read names from file: $namesFile"
                   unless (scalar(@names));
@@ -1585,7 +1557,7 @@ jobs:
 
               save(rel, norm)
 
-              log('make_names.pl restored to Windows GCC preprocessing')
+              log('make_names.pl restored to original pipe-based GCC preprocessing')
 
           def patch_scons_main():
               rel = 'build/SConscript.main'
