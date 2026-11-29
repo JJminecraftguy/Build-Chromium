@@ -338,13 +338,27 @@ jobs:
           # Error -1073741515) when the WebKit pcre/dftables rule runs it.
           Copy-Item "$gitBin\*.dll" "$bin\" -Force
           $gitUsr = 'C:\Program Files\Git\usr'
-          if (Test-Path "$gitUsr\lib\perl5") {
-            New-Item -ItemType Directory -Force "$cr\third_party\cygwin\usr\lib" | Out-Null
-            Copy-Item "$gitUsr\lib\perl5" "$cr\third_party\cygwin\usr\lib\perl5" `
-              -Recurse -Force
-            Write-Host "copied perl5 module tree ($( (Get-ChildItem "$cr\third_party\cygwin\usr\lib\perl5" -Recurse -File | Measure-Object).Count ) files)"
-          } else {
-            throw 'C:\Program Files\Git\usr\lib\perl5 is missing on the runner'
+          if (-not (Test-Path "$gitUsr\share\perl5")) {
+            throw "perl5 module tree not found at $gitUsr\share\perl5"
+          }
+          foreach ($sub in 'lib', 'share') {
+            $src = "$gitUsr\$sub\perl5"
+            if (Test-Path $src) {
+              New-Item -ItemType Directory -Force "$cr\third_party\cygwin\usr\$sub" | Out-Null
+              Copy-Item $src "$cr\third_party\cygwin\usr\$sub\perl5" -Recurse -Force
+              $count = (Get-ChildItem "$cr\third_party\cygwin\usr\$sub\perl5" `
+                        -Recurse -File | Measure-Object).Count
+              Write-Host "copied usr/$sub/perl5 ($count files)"
+            }
+          }
+          if (-not (Test-Path "$cr\third_party\cygwin\usr\share\perl5\core_perl\strict.pm")) {
+            $alt = Get-ChildItem "$cr\third_party\cygwin\usr" -Recurse -Filter strict.pm `
+                     | Select-Object -First 1
+            if ($alt) {
+              Write-Host "strict.pm landed at $($alt.FullName); @INC still expects core_perl -- check layout"
+            } else {
+              throw 'strict.pm not found anywhere under third_party\cygwin\usr'
+            }
           }
           $bison = Get-ChildItem "$ws\tools-cache\winflexbison" -Recurse -Include bison.exe, win_bison.exe | Select-Object -First 1
           Copy-Item $bison.FullName "$bin\bison.exe" -Force
