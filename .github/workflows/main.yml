@@ -1471,8 +1471,7 @@ jobs:
 
 
           def patch_make_names_gcc():
-              """Replace make_names.pl's external GCC preprocessing with the
-              same fork-free Perl preprocessor used by IDLParser.pm."""
+              """Use Windows GCC with list-form execution for make_names.pl."""
 
               rel = 'third_party/WebKit/WebCore/dom/make_names.pl'
               text = read(rel)
@@ -1480,14 +1479,8 @@ jobs:
               eol = eol_of(text)
               norm = text.replace('\r\n', '\n')
 
-              # Avoid applying the patch twice.
-              if 'my @preprocessed = PreprocessIDLFile' in norm:
-                  log('make_names.pl already uses the internal Perl preprocessor')
-                  return
-
-              # Verify the original GCC default exists.
               old_default = 'my $preprocessor = "/usr/bin/gcc -E -P -x c++";'
-              new_default = 'my $preprocessor = "";'
+              new_default = 'my $preprocessor = "C:/mingw64/bin/gcc.exe -E -P -x c++";'
 
               if old_default in norm:
                   norm = norm.replace(old_default, new_default, 1)
@@ -1508,37 +1501,70 @@ jobs:
                       'PATCH FAILED: make_names.pl readNames() not found'
                   )
 
-              # Replace GCC execution with the internal Perl preprocessor.
               replacement = r'''sub readNames
           {
               my $namesFile = shift;
 
-              my $defines = $extraDefines;
+              my $preprocessedFile = "$namesFile.preprocessed";
 
-              # make_names.pl uses "0" to mean no extra defines.
-              $defines = "" if (!defined($defines) || $defines eq "0");
-
-              print STDERR
-                  "Running internal Perl preprocessing for $namesFile\n";
-
-              my @preprocessed = PreprocessIDLFile(
-                  $namesFile,
-                  $defines
+              my @command = (
+                  "C:/mingw64/bin/gcc.exe",
+                  "-E",
+                  "-P",
+                  "-x",
+                  "c++"
               );
+
+              if ($extraDefines ne "0") {
+                  push(@command,
+                      map { "-D$_" } split(/\s+/, $extraDefines));
+              }
+
+              push(@command,
+                  $namesFile,
+                  "-o",
+                  $preprocessedFile
+              );
+
+              unlink($preprocessedFile);
+
+              print STDERR "Running GCC preprocessing for $namesFile\n";
+
+              my $status = system(@command);
+
+              if ($status == -1) {
+                  die "Could not execute GCC: $!\n";
+              }
+
+              if ($status & 127) {
+                  die "GCC terminated by signal " . ($status & 127) .
+                      " for $namesFile\n";
+              }
+
+              my $exitCode = $status >> 8;
+
+              if ($exitCode != 0) {
+                  die "GCC preprocessing failed for $namesFile " .
+                      "(exit code: $exitCode)\n";
+              }
+
+              open(NAMES, "<", $preprocessedFile)
+                  or die "Failed to open preprocessed file: $preprocessedFile";
 
               my @names = ();
 
-              foreach my $line (@preprocessed) {
-                  next if ($line =~ m/#/);
-                  next if ($line =~ m/^[ \t]*$/);
-
-                  $line =~ s/-/_/g;
-                  chomp($line);
-
-                  push(@names, $line);
+              while (<NAMES>) {
+                  next if (m/#/);
+                  next if (m/^[ \t]*$/);
+                  s/-/_/g;
+                  chomp $_;
+                  push(@names, $_);
               }
 
-              die "Failed to read names from file: $namesFile\n"
+              close(NAMES);
+              unlink($preprocessedFile);
+
+              die "Failed to read names from file: $namesFile"
                   unless (scalar(@names));
 
               return @names;
@@ -1551,29 +1577,12 @@ jobs:
                   + norm[end:]
               )
 
-              # Insert the shared Perl preprocessor if it is not already present.
-              marker = 'sub readNames\n{'
-
-              if 'sub PreprocessIDLFile' not in norm:
-                  if marker not in norm:
-                      raise SystemExit(
-                          'PATCH FAILED: make_names.pl Perl insertion point not found'
-                      )
-
-                  norm = norm.replace(
-                      marker,
-                      IDL_PREPROCESSOR_PL + marker,
-                      1
-                  )
-
-              # Preserve original line endings.
               if eol != '\n':
                   norm = norm.replace('\n', eol)
 
               save(rel, norm)
 
-              log('make_names.pl now uses the shared in-Perl preprocessor')
-
+              log('make_names.pl restored to Windows GCC preprocessing')
 
           def patch_scons_main():
               rel = 'build/SConscript.main'
@@ -2101,27 +2110,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh cache delete "${{ steps.build-cache.outputs.cache-matched-key }}" --repo "${{ github.repository }}"
 
-      - name: Diagnose WebKit make_names GCC preprocessing
-        shell: pwsh
-        run: |
-          $gcc = "C:\mingw64\bin\gcc.exe"
-          $idl = "$env:GITHUB_WORKSPACE\chromium\third_party\WebKit\WebCore\html\HTMLTagNames.in"
-
-          Write-Host "=== GCC version ==="
-          & $gcc --version
-
-          Write-Host "=== Preprocessing HTMLTagNames.in ==="
-          & $gcc -E -x c++ $idl -o "$env:RUNNER_TEMP\HTMLTagNames.preprocessed"
-
-          Write-Host "GCC exit code: $LASTEXITCODE"
-
-          if (Test-Path "$env:RUNNER_TEMP\HTMLTagNames.preprocessed") {
-              Write-Host "=== Preprocessed output ==="
-              Get-Content "$env:RUNNER_TEMP\HTMLTagNames.preprocessed" -TotalCount 100
-          }
-
       - name: Build Chromium
         run: |
+          $derived = "chromium\webkit\V8Bindings\DerivedSources"
+
+          Remove-Item "$derived\CSSPropertyNames.h" -Force -ErrorAction SilentlyContinue
+          Remove-Item "$derived\CSSValueKeywords.h" -Force -ErrorAction SilentlyContinue
           $ErrorActionPreference = 'Continue'
           Set-Location "$env:GITHUB_WORKSPACE\chromium\build"
           & $env:PYTHON $env:SCONS_PY -j4 build_component=chrome os=win32 2>&1 |
