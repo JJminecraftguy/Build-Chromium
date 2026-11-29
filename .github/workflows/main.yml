@@ -584,6 +584,25 @@ jobs:
 
           #include <windows.h>
 
+          #include <oleauto.h>
+
+          // Older Platform SDKs declare VariantChangeType's source argument
+          // as non-const. Make a local copy to preserve const correctness.
+          static inline HRESULT LegacyVariantChangeType(
+              VARIANTARG *pvargDest,
+              const VARIANTARG *pvarSrc,
+              USHORT wFlags,
+              VARTYPE vt)
+          {
+              VARIANTARG source_copy = *pvarSrc;
+
+              return ::VariantChangeType(
+                  pvargDest,
+                  &source_copy,
+                  wFlags,
+                  vt);
+          }
+
           // getaddrinfo flag missing from some older Windows Platform SDK headers.
           // AI_ADDRCONFIG is defined by the Winsock headers as 0x0400.
           #ifndef AI_ADDRCONFIG
@@ -1325,6 +1344,35 @@ jobs:
               save(rel, pat.sub('static SCRIPT_CONTROL input_control = {0};', text, 1))
 
 
+          def patch_variant_change_type():
+              """Work around old oleauto.h declaring VariantChangeType's input
+              as VARIANTARG* instead of const VARIANTARG*."""
+
+              rel = 'webkit/activex_shim/activex_util.cc'
+              text = read(rel)
+
+              if 'LegacyVariantChangeType(' in text:
+                  log('VariantChangeType compatibility patch already present')
+                  return
+
+              count = text.count('VariantChangeType(')
+
+              if count != 2:
+                  raise SystemExit(
+                      'PATCH FAILED: expected 2 VariantChangeType calls '
+                      'in %s, found %d' % (rel, count))
+
+              new = text.replace(
+                  'VariantChangeType(',
+                  'LegacyVariantChangeType('
+              )
+
+              save(rel, new)
+
+              log('wrapped %d VariantChangeType calls in %s'
+                  % (count, rel))
+                  
+
           VISTA_RE = re.compile(
               r'\b(PROCESS_QUERY_LIMITED_INFORMATION|THREAD_(?:SET|QUERY)_LIMITED_INFORMATION'
               r'|TOKEN_MANDATORY_LABEL|TokenIntegrityLevel|SDDL_MANDATORY_LABEL'
@@ -1336,7 +1384,7 @@ jobs:
               r'|TITLEBARINFOEX|WM_GETTITLEBARINFOEX'
               r'|MUI_LANGUAGE_(?:ID|NAME)'
               r'|MAPVK_(?:VK_TO_VSC|VSC_TO_VK|VK_TO_CHAR|VSC_TO_VK_EX|VK_TO_VSC_EX)'
-              r'|AI_ADDRCONFIG)\b')
+              r'|AI_ADDRCONFIG|VariantChangeType)\b')
 
 
           def add_include_after_last(text, line):
@@ -1624,6 +1672,7 @@ jobs:
               patch_dwmapi_pragma()
               patch_uniscribe()
               patch_vista_users()
+              patch_variant_change_type()
               patch_vista_sdk_error()
               patch_google_update_settings_refs()
               patch_shell_line_endings()
