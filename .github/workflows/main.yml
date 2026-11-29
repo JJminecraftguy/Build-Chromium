@@ -2115,19 +2115,27 @@ jobs:
 
       - name: Build Chromium
         run: |
-          $derived = "chromium\webkit\V8Bindings\DerivedSources"
-
-          Remove-Item "$derived\CSSPropertyNames.h" -Force -ErrorAction SilentlyContinue
-          Remove-Item "$derived\CSSValueKeywords.h" -Force -ErrorAction SilentlyContinue
           $derived = "Hammer\webkit\V8Bindings\DerivedSources"
 
+          Write-Host "=== Checking generated directory ==="
+          Write-Host "Path: $derived"
+          Test-Path $derived
+
           Write-Host "=== CSS_PROP_ entries ==="
-          Select-String -Path "$derived\CSSPropertyNames.h" `
-            -Pattern "CSS_PROP_"
+          if (Test-Path "$derived\CSSPropertyNames.h") {
+              Select-String -Path "$derived\CSSPropertyNames.h" `
+                -Pattern "CSS_PROP_"
+          } else {
+              Write-Host "CSSPropertyNames.h does not exist"
+          }
 
           Write-Host "=== CSS_VAL_ entries ==="
-          Select-String -Path "$derived\CSSValueKeywords.h" `
-            -Pattern "CSS_VAL_"
+          if (Test-Path "$derived\CSSValueKeywords.h") {
+              Select-String -Path "$derived\CSSValueKeywords.h" `
+                -Pattern "CSS_VAL_"
+          } else {
+              Write-Host "CSSValueKeywords.h does not exist"
+          }
           $ErrorActionPreference = 'Continue'
           Set-Location "$env:GITHUB_WORKSPACE\chromium\build"
           & $env:PYTHON $env:SCONS_PY -j4 build_component=chrome os=win32 2>&1 |
