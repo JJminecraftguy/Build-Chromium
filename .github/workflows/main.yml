@@ -2315,6 +2315,156 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh cache delete "${{ steps.build-cache.outputs.cache-matched-key }}" --repo "${{ github.repository }}"
 
+      - name: Diagnose Bison grammar generation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+
+          $ws      = $env:GITHUB_WORKSPACE
+          $bison   = Join-Path $ws 'chromium/third_party/cygwin/bin/bison.exe'
+          $webcore = Join-Path $ws 'chromium/third_party/WebKit/WebCore'
+          $outDir  = Join-Path $env:RUNNER_TEMP 'bison-diag'
+
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+
+          if (-not (Test-Path -LiteralPath $bison)) {
+            throw "Bison executable not found: $bison"
+          }
+
+          Write-Host "Bison executable: $bison"
+          Write-Host "Bison size: $((Get-Item -LiteralPath $bison).Length) bytes"
+          Write-Host "BISON_PKGDATADIR: $env:BISON_PKGDATADIR"
+          Write-Host "Bison data directory exists: $(Test-Path (Join-Path (Split-Path $bison) 'data/m4sugar/m4sugar.m4'))"
+          Write-Host "TEMP: $env:TEMP"
+          Write-Host "TMP: $env:TMP"
+
+          function Start-Bison {
+            param(
+              [string]$Tag,
+              [string]$Prefix,
+              [string]$Grammar,
+              [bool]$MinimalEnv
+            )
+
+            $name = [IO.Path]::GetFileNameWithoutExtension($Grammar)
+            $output = Join-Path $outDir "$Tag-$name.cpp"
+
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($bison)
+
+            foreach ($a in @(
+              '-d',
+              '-p',
+              $Prefix,
+              ($Grammar -replace '\\', '/'),
+              '-o',
+              ($output -replace '\\', '/')
+            )) {
+              $psi.ArgumentList.Add($a)
+            }
+
+            $psi.WorkingDirectory = Join-Path $ws 'chromium/build'
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+
+            if ($MinimalEnv) {
+              $minimal = @{
+                SYSTEMROOT       = $env:SYSTEMROOT
+                SYSTEMDRIVE      = $env:SYSTEMDRIVE
+                TEMP             = $env:TEMP
+                TMP              = $env:TMP
+                BISON_PKGDATADIR = $env:BISON_PKGDATADIR
+                PATH             = "$env:SYSTEMROOT\system32;$env:SYSTEMROOT"
+              }
+
+              $psi.Environment.Clear()
+
+              foreach ($key in $minimal.Keys) {
+                if ($minimal[$key]) {
+                  $psi.Environment[$key] = $minimal[$key]
+                }
+              }
+            }
+
+            $process = [System.Diagnostics.Process]::Start($psi)
+
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+
+            return [pscustomobject]@{
+              Tag     = "$Tag $name"
+              Process = $process
+              Out     = $stdout
+              Err     = $stderr
+            }
+          }
+
+          function Show-Result {
+            param($Job)
+
+            $Job.Process.WaitForExit()
+
+            $code = $Job.Process.ExitCode
+            $hex = '0x{0:X}' -f $code
+
+            Write-Host "::group::$($Job.Tag): exit code $code ($hex)"
+
+            $output = ($Job.Out.Result + $Job.Err.Result).Trim()
+
+            if ($output) {
+              ($output -split "`r?`n" | Select-Object -First 40) |
+                ForEach-Object { Write-Host "  $_" }
+            }
+            else {
+              Write-Host '  (no output)'
+            }
+
+            Write-Host "::endgroup::"
+
+            $Job.Process.Dispose()
+          }
+
+          $grammars = @(
+            @{
+              Prefix = 'xpathyy'
+              File   = Join-Path $webcore 'xml/XPathGrammar.y'
+            },
+            @{
+              Prefix = 'cssyy'
+              File   = Join-Path $webcore 'css/CSSGrammar.y'
+            }
+          )
+
+          foreach ($grammar in $grammars) {
+            if (-not (Test-Path -LiteralPath $grammar.File)) {
+              throw "Grammar file not found: $($grammar.File)"
+            }
+          }
+
+          Write-Host '=== 1. Each grammar separately: full environment ==='
+
+          foreach ($g in $grammars) {
+            Show-Result (Start-Bison 'full' $g.Prefix $g.File $false)
+          }
+
+          Write-Host '=== 2. Each grammar separately: SCons-like minimal environment ==='
+
+          foreach ($g in $grammars) {
+            Show-Result (Start-Bison 'minimal' $g.Prefix $g.File $true)
+          }
+
+          Write-Host '=== 3. Both grammars simultaneously: minimal environment ==='
+
+          $jobs = foreach ($g in $grammars) {
+            Start-Bison 'parallel' $g.Prefix $g.File $true
+          }
+
+          foreach ($job in $jobs) {
+            Show-Result $job
+          }
+
+          Write-Host "Diagnostic output directory: $outDir"
+
       - name: Build Chromium
         run: |
           $ErrorActionPreference = 'Continue'
