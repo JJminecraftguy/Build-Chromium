@@ -2443,75 +2443,34 @@ jobs:
       # Bison runs inside SCons with a minimal environment and several grammars at
       # once. This reproduces both outside SCons and prints bison's own stderr and
       # exit code, which the SCons log (just "Error <n>") does not show.
-      - name: Diagnose bison grammar generation
+      - name: Diagnose
         continue-on-error: true
         run: |
-          $ErrorActionPreference = 'Continue'
-          $ws      = $env:GITHUB_WORKSPACE
-          $bison   = Join-Path $ws 'chromium/third_party/cygwin/bin/bison.exe'
-          $webcore = Join-Path $ws 'chromium/third_party/WebKit/WebCore'
-          $outDir  = Join-Path $env:RUNNER_TEMP 'bison-diag'
-          New-Item -ItemType Directory -Force $outDir | Out-Null
+              Write-Host "=== HTMLNames generated source verification ==="
 
-          Write-Host "bison.exe:         $bison ($((Get-Item $bison).Length) bytes)"
-          Write-Host "BISON_PKGDATADIR:  $env:BISON_PKGDATADIR"
-          Write-Host "data dir present:  $(Test-Path (Join-Path (Split-Path $bison) 'data/m4sugar/m4sugar.m4'))"
+              $files = Get-ChildItem "$env:GITHUB_WORKSPACE\chromium" `
+                  -Recurse -File -Filter "HTMLNames.cpp" `
+                  -ErrorAction SilentlyContinue
 
-          # Start bison on one grammar. MinimalEnv reproduces what SCons gives its children
-          # (it builds the environment from scratch instead of inheriting ours).
-          function Start-Bison($Tag, $Prefix, $Grammar, [bool]$MinimalEnv) {
-              $name = [IO.Path]::GetFileNameWithoutExtension($Grammar)
-              $psi = [System.Diagnostics.ProcessStartInfo]::new($bison)
-              foreach ($a in @('-d', '-p', $Prefix, ($Grammar -replace '\\', '/'), '-o',
-                               ((Join-Path $outDir "$Tag-$name.cpp") -replace '\\', '/'))) {
-                  $psi.ArgumentList.Add($a)
+              foreach ($file in $files) {
+                  Write-Host "`n--- $($file.FullName) ---"
+
+                  Select-String -Path $file.FullName -Pattern `
+                      'labelAttr|ddTag|dtTag|wbrTag|noframesTag|noembedTag|nobrTag|centerTag|noscriptTag'
               }
-              $psi.WorkingDirectory       = Join-Path $ws 'chromium/build'
-              $psi.UseShellExecute        = $false
-              $psi.RedirectStandardOutput = $true
-              $psi.RedirectStandardError  = $true
-              if ($MinimalEnv) {
-                  $minimal = @{
-                      SYSTEMROOT       = $env:SYSTEMROOT
-                      SYSTEMDRIVE      = $env:SYSTEMDRIVE
-                      TEMP             = $env:TEMP
-                      TMP              = $env:TMP
-                      BISON_PKGDATADIR = $env:BISON_PKGDATADIR
-                      PATH             = "$env:SYSTEMROOT\system32;$env:SYSTEMROOT"
-                  }
-                  $psi.Environment.Clear()
-                  foreach ($k in $minimal.Keys) { if ($minimal[$k]) { $psi.Environment[$k] = $minimal[$k] } }
+
+              Write-Host "`n=== HTMLNames header verification ==="
+
+              $headers = Get-ChildItem "$env:GITHUB_WORKSPACE\chromium" `
+                  -Recurse -File -Filter "HTMLNames.h" `
+                  -ErrorAction SilentlyContinue
+
+              foreach ($file in $headers) {
+                  Write-Host "`n--- $($file.FullName) ---"
+
+                  Select-String -Path $file.FullName -Pattern `
+                      'labelAttr|ddTag|dtTag|wbrTag|noframesTag|noembedTag|nobrTag|centerTag|noscriptTag'
               }
-              $p = [System.Diagnostics.Process]::Start($psi)
-              [pscustomobject]@{
-                  Tag = "$Tag $name"; Process = $p
-                  Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync()
-              }
-          }
-
-          function Show-Result($Job) {
-              $Job.Process.WaitForExit()
-              Write-Host "::group::$($Job.Tag): exit code $($Job.Process.ExitCode) (0x$('{0:X}' -f $Job.Process.ExitCode))"
-              $text = ($Job.Out.Result + $Job.Err.Result).Trim()
-              if ($text) { ($text -split "`r?`n" | Select-Object -First 40) | ForEach-Object { Write-Host "  $_" } }
-              else { Write-Host '  (no output)' }
-              Write-Host '::endgroup::'
-          }
-
-          $grammars = @(
-              @{ Prefix = 'xpathyy'; File = Join-Path $webcore 'xml/XPathGrammar.y' },
-              @{ Prefix = 'cssyy';   File = Join-Path $webcore 'css/CSSGrammar.y' }
-          )
-
-          Write-Host '=== 1. one at a time, full environment ==='
-          foreach ($g in $grammars) { Show-Result (Start-Bison 'full' $g.Prefix $g.File $false) }
-
-          Write-Host '=== 2. one at a time, SCons-like minimal environment ==='
-          foreach ($g in $grammars) { Show-Result (Start-Bison 'minimal' $g.Prefix $g.File $true) }
-
-          Write-Host '=== 3. both at once (as with scons -j4), minimal environment ==='
-          $jobs = foreach ($g in $grammars) { Start-Bison 'parallel' $g.Prefix $g.File $true }
-          foreach ($j in $jobs) { Show-Result $j }
 
       - name: Build Chromium
         run: |
