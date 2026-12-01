@@ -1845,36 +1845,34 @@ jobs:
                   log('%s: Bison 3 %%parse-param { void* %s }' % (rel, param))
 
 
-          def patch_unit_tests_sqlite():
-              """chrome/SConscript.unit_tests references the prebuilt
-              Hammer/chrome/third_party/sqlite/sqlite.lib which
-              build_component=chrome doesn't produce. Reference the sqlite3.c
-              source in the unit_tests SConscript so SCons compiles it into
-              the unit_tests variant directory.
+          def patch_sqlite_relocated():
+              """The 'Move SQLite from src/chrome/third_party to src/third_party'
+              commit moved the tree but left stale $CHROME_DIR/third_party/sqlite/
+              references in chrome/SConscript and chrome/SConscript.unit_tests.
+              The sqlite tree now lives at third_party/sqlite/ and has its own
+              SConscript that builds sqlite.lib from the individual .c files
+              there. There is no sqlite3.c amalgamation in this tree.
 
-              Do NOT also patch chrome/SConscript: patching both makes SCons
-              see two rules producing the same third_party/sqlite/sqlite3.obj
-              from different environments and abort with 'Two environments
-              with different actions'. chrome/SConscript's sqlite.lib reference
-              is at link time, not source time, and resolves against whatever
-              sqlite.lib the build produces."""
-              rel = 'chrome/SConscript.unit_tests'
-              if not os.path.exists(os.path.join(ROOT, rel)):
-                  log('chrome/SConscript.unit_tests not found; skipping')
-                  return
-              text = read(rel)
-              if 'legacy-build: local sqlite' in text:
-                  log('unit_tests sqlite already patched')
-                  return
-              pat = re.compile(r"(['\"])[^'\"]*sqlite\.lib\1")
-              new, n = pat.subn(
-                  "'$CHROME_DIR/third_party/sqlite/sqlite3.c'  "
-                  "# legacy-build: local sqlite", text)
-              if n == 0:
-                  log('no sqlite.lib reference in chrome/SConscript.unit_tests')
-                  return
-              save(rel, new)
-              log('unit_tests SConscript: sqlite.lib -> sqlite3.c (%d ref)' % n)
+              Revert the earlier .lib -> .c rewrite (which tried to compile a
+              nonexistent file) and change the path so $CHROME_DIR/../third_party/
+              sqlite/sqlite.lib resolves to the actual tree location."""
+              for rel in ('chrome/SConscript', 'chrome/SConscript.unit_tests'):
+                  if not os.path.exists(os.path.join(ROOT, rel)):
+                      continue
+                  text = read(rel)
+                  # Revert the broken .lib -> .c rewrite from the previous patch.
+                  text = text.replace(
+                      "'$CHROME_DIR/third_party/sqlite/sqlite3.c'",
+                      "'$CHROME_DIR/third_party/sqlite/sqlite.lib'")
+                  # Fix the stale path to the relocated tree.
+                  new, n = re.subn(
+                      r'\$CHROME_DIR/third_party/sqlite/sqlite\.lib',
+                      '$CHROME_DIR/../third_party/sqlite/sqlite.lib',
+                      text)
+                  if n:
+                      save(rel, new)
+                      log('%s: sqlite.lib -> ../third_party/sqlite/sqlite.lib (%d ref)'
+                          % (rel, n))
                   
 
           def patch_scons_main():
@@ -2357,7 +2355,7 @@ jobs:
               patch_make_names_gcc()
               patch_make_css_file_arrays()
               patch_bison3_grammars()
-              patch_unit_tests_sqlite()
+              patch_sqlite_relocated()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
