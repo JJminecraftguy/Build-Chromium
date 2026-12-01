@@ -708,6 +708,10 @@ jobs:
 
           #include <oleauto.h>
 
+          #ifndef SPI_GETCLEARTYPE
+          #define SPI_GETCLEARTYPE 0x1048
+          #endif
+
           // Older Platform SDKs declare VariantChangeType's source argument
           // as non-const. Make a local copy to preserve const correctness.
           static inline HRESULT LegacyVariantChangeType(
