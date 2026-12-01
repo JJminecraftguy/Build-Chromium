@@ -1992,6 +1992,30 @@ jobs:
               log('updated mksnapshot.exe path in %d SConscript(s)' % total)
 
 
+          def patch_unit_tests_v8_path():
+              """Make unit_tests link against the V8 library in V8_DIR."""
+              rel = 'chrome/SConscript.unit_tests'
+              text = read(rel)
+
+              old = "        'v8',"
+              new = "        '$V8_DIR/v8.lib',"
+
+              if new in text:
+                  log('unit_tests already uses $V8_DIR/v8.lib')
+                  return
+
+              count = text.count(old)
+
+              if count != 1:
+                  raise SystemExit(
+                      'PATCH FAILED: expected exactly one bare v8 library '
+                      'reference in ' + rel + ', found %d' % count)
+
+              save(rel, text.replace(old, new, 1))
+
+              log('unit_tests now links against $V8_DIR/v8.lib')
+
+
           def patch_scons_platform():
               """SCons 0.98.3 only imports SYSTEMROOT/TEMP into ENV and relies on registry
               based MSVC detection for PATH/INCLUDE/LIB. That detection finds nothing for a
@@ -2393,6 +2417,7 @@ jobs:
               patch_scons_platform()
               patch_dwm_delayload()
               patch_v8_paths_elsewhere()
+              patch_unit_tests_v8_path()
               patch_dwmapi_pragma()
               patch_uniscribe()
               patch_vista_users()
