@@ -1805,6 +1805,47 @@ jobs:
               log('make-css-file-arrays.pl now strips comments in Perl (no gcc)')
 
 
+          def patch_bison3_grammars():
+              """Bison 3 removed the YYPARSE_PARAM macro that Bison 2.3 (what
+              Chromium 0.2 shipped with) honored. With YYPARSE_PARAM the old
+              bison generated xpathyyparse(void*)/cssyyparse(void*), matching
+              the callers xpathyyparse(this)/cssyyparse(this). Bison 3 ignores
+              YYPARSE_PARAM and generates xpathyyparse(void), so those call
+              sites fail with C2660 ("does not take 1 arguments").
+
+              Declare the parameter with %parse-param instead. Two side
+              effects to account for:
+                1. Bison 3 passes the %parse-param as the first argument to
+                   yyerror, so the error handlers gain a void* parameter.
+                2. The variable name inside actions stays the same
+                   (parserParameter / parser), so any #define PARSER
+                   static_cast<...>(parserParameter) in the grammar still
+                   resolves."""
+              marker = 'legacy-build: Bison 3'
+              specs = (
+                  ('third_party/WebKit/WebCore/xml/XPathGrammar.y', 'parserParameter',
+                   'void xpathyyerror(const char* str) { }',
+                   'void xpathyyerror(void*, const char* str) { }'),
+                  ('third_party/WebKit/WebCore/css/CSSGrammar.y', 'parser',
+                   'static inline int cssyyerror(const char*) { return 1; }',
+                   'static inline int cssyyerror(void*, const char*) { return 1; }'),
+              )
+              for rel, param, old_error, new_error in specs:
+                  text = read(rel)
+                  if marker in text:
+                      continue
+                  eol = eol_of(text)
+                  new, n = re.subn(r'(?m)^%pure_parser[ \t]*(?=\r?$)',
+                                   '%pure_parser' + eol + '%parse-param { void* ' + param +
+                                   ' } /* ' + marker + ' */', text, count=1)
+                  if n != 1:
+                      raise SystemExit('PATCH FAILED: %%pure_parser not found in %s' % rel)
+                  new = must_replace(new, old_error, new_error, rel + ' yyerror')
+                  save(rel, new)
+                  log('%s: Bison 3 %%parse-param { void* %s }' % (rel, param))
+
+
+
           def patch_scons_main():
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -2284,6 +2325,7 @@ jobs:
               patch_css_name_generators()
               patch_make_names_gcc()
               patch_make_css_file_arrays()
+              patch_bison3_grammars()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
