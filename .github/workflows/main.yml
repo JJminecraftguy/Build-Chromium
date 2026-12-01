@@ -1850,33 +1850,51 @@ jobs:
 
 
           def patch_sqlite_relocated():
-              """The 'Move SQLite from src/chrome/third_party to src/third_party'
-              commit moved the tree but left stale $CHROME_DIR/third_party/sqlite/
-              references in chrome/SConscript and chrome/SConscript.unit_tests.
-              The sqlite tree now lives at third_party/sqlite/ and has its own
-              SConscript that builds sqlite.lib from the individual .c files
-              there. There is no sqlite3.c amalgamation in this tree.
+              """Use SCons' canonical SQLITE_DIR instead of a path relative
+              to CHROME_DIR.
 
-              Revert the earlier .lib -> .c rewrite (which tried to compile a
-              nonexistent file) and change the path so $CHROME_DIR/../third_party/
-              sqlite/sqlite.lib resolves to the actual tree location."""
-              for rel in ('chrome/SConscript', 'chrome/SConscript.unit_tests'):
-                  if not os.path.exists(os.path.join(ROOT, rel)):
-                      continue
+              CHROME_DIR points into Hammer/chrome, whereas SQLITE_DIR points
+              into Hammer/third_party/sqlite. The old relative-path patch
+              still allowed SCons to resolve SQLite under Hammer/chrome.
+              """
+              sqlite_sconscript = os.path.join(
+                  ROOT, 'third_party', 'sqlite', 'SConscript')
+              if not os.path.isfile(sqlite_sconscript):
+                  raise SystemExit(
+                      'PATCH FAILED: third_party/sqlite/SConscript is missing')
+
+              # Catch both the original stale path and the previous
+              # ../third_party workaround, including the old sqlite3.c form.
+              stale_sqlite_path = re.compile(
+                  r'\$CHROME_DIR/(?:\.\./)?third_party/sqlite/'
+                  r'(?:sqlite\.lib|sqlite3\.c)')
+
+              total = 0
+              for rel in build_files():
                   text = read(rel)
-                  # Revert the broken .lib -> .c rewrite from the previous patch.
-                  text = text.replace(
-                      "'$CHROME_DIR/third_party/sqlite/sqlite3.c'",
-                      "'$CHROME_DIR/third_party/sqlite/sqlite.lib'")
-                  # Fix the stale path to the relocated tree.
-                  new, n = re.subn(
-                      r'\$CHROME_DIR/third_party/sqlite/sqlite\.lib',
-                      '$CHROME_DIR/../third_party/sqlite/sqlite.lib',
-                      text)
-                  if n:
-                      save(rel, new)
-                      log('%s: sqlite.lib -> ../third_party/sqlite/sqlite.lib (%d ref)'
-                          % (rel, n))
+                  new, n = stale_sqlite_path.subn(
+                      '$SQLITE_DIR/sqlite.lib', text)
+
+                  if n and save(rel, new):
+                      total += n
+                      log('%s: redirected %d SQLite reference(s) '
+                          'to $SQLITE_DIR/sqlite.lib' % (rel, n))
+
+              # Make sure no stale CHROME_DIR-based SQLite paths remain.
+              remaining = []
+              for rel in build_files():
+                  text = read(rel)
+                  if stale_sqlite_path.search(text):
+                      remaining.append(rel)
+
+              if remaining:
+                  raise SystemExit(
+                      'PATCH FAILED: stale SQLite paths remain in: %s'
+                      % ', '.join(remaining))
+
+              log('SQLite relocation check passed '
+                  '(updated %d reference(s))' % total)
+
                   
 
           def patch_scons_main():
