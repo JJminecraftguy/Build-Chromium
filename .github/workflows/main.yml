@@ -1850,7 +1850,7 @@ jobs:
 
 
           def patch_sqlite_relocated():
-              """Fix SQLite library paths after its relocation to third_party/sqlite."""
+              """Fix SQLite paths after its relocation to third_party/sqlite."""
               sqlite_sconscript = os.path.join(
                   ROOT, 'third_party', 'sqlite', 'SConscript')
 
@@ -1860,34 +1860,50 @@ jobs:
 
               replacements = {
                   'chrome/SConscript': (
-                      "'third_party/sqlite/sqlite.lib'",
-                      "'../third_party/sqlite/sqlite.lib'",
+                      (
+                          "'third_party/sqlite/sqlite.lib'",
+                          "'../third_party/sqlite/sqlite.lib'",
+                      ),
+                      (
+                          "'third_party/sqlite/SConscript'",
+                          "'../third_party/sqlite/SConscript'",
+                      ),
                   ),
                   'chrome/SConscript.unit_tests': (
-                      "'third_party/sqlite/sqlite.lib'",
-                      "'../third_party/sqlite/sqlite.lib'",
+                      (
+                          "'third_party/sqlite/sqlite.lib'",
+                          "'../third_party/sqlite/sqlite.lib'",
+                      ),
                   ),
               }
 
               total = 0
 
-              for rel, (old, new) in replacements.items():
+              for rel, file_replacements in replacements.items():
                   if not os.path.isfile(os.path.join(ROOT, rel)):
                       raise SystemExit(
                           'PATCH FAILED: expected file is missing: ' + rel)
 
                   source = read(rel)
-                  count = source.count(old)
+                  updated = source
+                  file_total = 0
 
-                  if count == 0:
-                      raise SystemExit(
-                          'PATCH FAILED: SQLite reference not found in ' + rel)
+                  for old, new in file_replacements:
+                      count = updated.count(old)
 
-                  updated = source.replace(old, new)
+                      if count:
+                          updated = updated.replace(old, new)
+                          file_total += count
+                      elif new not in updated:
+                          raise SystemExit(
+                              'PATCH FAILED: SQLite reference not found in %s: %s'
+                              % (rel, old))
+
                   if save(rel, updated):
-                      total += count
+                      total += file_total
 
-                  log('%s: corrected %d SQLite path(s)' % (rel, count))
+                  log('%s: corrected %d SQLite reference(s)'
+                      % (rel, file_total))
 
               log('SQLite relocation: corrected %d reference(s)' % total)
                   
