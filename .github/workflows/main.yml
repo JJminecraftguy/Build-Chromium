@@ -1993,28 +1993,40 @@ jobs:
 
 
           def patch_unit_tests_v8_path():
-              """Make unit_tests link against the V8 library in V8_DIR."""
+              """Resolve V8 library paths as SCons File nodes for the linker."""
               rel = 'chrome/SConscript.unit_tests'
               text = read(rel)
 
-              old = "        'v8',"
-              new = "        '$V8_DIR/v8.lib',"
+              replacements = (
+                  (
+                      "'$V8_DIR/v8.lib',",
+                      "File('$V8_DIR/v8.lib'),",
+                  ),
+                  (
+                      "'$V8_DIR/snapshot-empty.obj',",
+                      "File('$V8_DIR/snapshot-empty.obj'),",
+                  ),
+              )
 
-              if new in text:
-                  log('unit_tests already uses $V8_DIR/v8.lib')
-                  return
+              updated = text
 
-              count = text.count(old)
+              for old, new in replacements:
+                  if new in updated:
+                      continue
 
-              if count != 1:
-                  raise SystemExit(
-                      'PATCH FAILED: expected exactly one bare v8 library '
-                      'reference in ' + rel + ', found %d' % count)
+                  count = updated.count(old)
 
-              save(rel, text.replace(old, new, 1))
+                  if count != 1:
+                      raise SystemExit(
+                          'PATCH FAILED: expected exactly one V8 reference in %s: %s '
+                          '(found %d)' % (rel, old, count))
 
-              log('unit_tests now links against $V8_DIR/v8.lib')
+                  updated = updated.replace(old, new, 1)
 
+              if save(rel, updated):
+                  log('unit_tests V8 references converted to SCons File nodes')
+              else:
+                  log('unit_tests V8 references already use SCons File nodes')
 
           def patch_scons_platform():
               """SCons 0.98.3 only imports SYSTEMROOT/TEMP into ENV and relies on registry
