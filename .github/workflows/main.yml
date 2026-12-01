@@ -2443,35 +2443,42 @@ jobs:
       # Bison runs inside SCons with a minimal environment and several grammars at
       # once. This reproduces both outside SCons and prints bison's own stderr and
       # exit code, which the SCons log (just "Error <n>") does not show.
-      - name: Diagnose
+      - name: Diagnose HTMLNames library symbols
         continue-on-error: true
+        shell: pwsh
         run: |
-              Write-Host "=== HTMLNames generated source verification ==="
+          $ErrorActionPreference = 'Continue'
+          $cr = "$env:GITHUB_WORKSPACE\chromium"
 
-              $files = Get-ChildItem "$env:GITHUB_WORKSPACE\chromium" `
-                  -Recurse -File -Filter "HTMLNames.cpp" `
-                  -ErrorAction SilentlyContinue
+          Write-Host "=== WebCore libraries ==="
 
-              foreach ($file in $files) {
-                  Write-Host "`n--- $($file.FullName) ---"
+          Get-ChildItem "$cr\build" -Recurse -File `
+              -Filter "WebCore.lib" |
+              ForEach-Object {
+                  Write-Host "`n$($_.FullName)"
+                  Write-Host "Size: $($_.Length)"
 
-                  Select-String -Path $file.FullName -Pattern `
-                      'labelAttr|ddTag|dtTag|wbrTag|noframesTag|noembedTag|nobrTag|centerTag|noscriptTag'
+                  Write-Host "`n=== HTMLNames object members ==="
+
+                  & dumpbin /nologo /linkermember:2 $_.FullName |
+                      Select-String 'HTMLNames|centerTag|ddTag|labelAttr|noscriptTag'
               }
 
-              Write-Host "`n=== HTMLNames header verification ==="
+          Write-Host "`n=== HTMLNames object files ==="
 
-              $headers = Get-ChildItem "$env:GITHUB_WORKSPACE\chromium" `
-                  -Recurse -File -Filter "HTMLNames.h" `
-                  -ErrorAction SilentlyContinue
+          Get-ChildItem "$cr\build" -Recurse -File |
+              Where-Object {
+                  $_.Name -match 'HTMLNames\.(obj|o)$'
+              } |
+              Select-Object FullName, Length
 
-              foreach ($file in $headers) {
-                  Write-Host "`n--- $($file.FullName) ---"
+          Write-Host "`n=== HTMLNames SCons registration ==="
 
-                  Select-String -Path $file.FullName -Pattern `
-                      'labelAttr|ddTag|dtTag|wbrTag|noframesTag|noembedTag|nobrTag|centerTag|noscriptTag'
-              }
-
+          Get-ChildItem "$cr\webkit" -Recurse -File `
+              -Include "SConscript","*.py" |
+              Select-String -Pattern 'HTMLNames\.cpp' |
+              Select-Object Path, LineNumber, Line
+              
       - name: Build Chromium
         run: |
           $ErrorActionPreference = 'Continue'
