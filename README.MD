@@ -1,1 +1,1 @@
-I will attempt to get the first public release of chromium to be built by GitHub actions, then to run on Windows 2000 RTM (will likely happen soon after I get to build with GitHub actions), then finally, attempt to run on Windows 98 SE 
+I will attempt to get the first public release of chromium to be built by GitHub actions, then to run on Windows 2000 RTM (will likely happen soon after I get to build with GitHub actions), then finally, attempt to run on Windows 98 SE (hell)
