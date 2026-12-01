@@ -1993,40 +1993,28 @@ jobs:
 
 
           def patch_unit_tests_v8_path():
-              """Resolve V8 library paths as SCons File nodes for the linker."""
+              """Resolve the unit_tests V8 library as a SCons File node."""
               rel = 'chrome/SConscript.unit_tests'
               text = read(rel)
 
-              replacements = (
-                  (
-                      "'$V8_DIR/v8.lib',",
-                      "File('$V8_DIR/v8.lib'),",
-                  ),
-                  (
-                      "'$V8_DIR/snapshot-empty.obj',",
-                      "File('$V8_DIR/snapshot-empty.obj'),",
-                  ),
-              )
+              old = "'v8',"
+              new = "File('$V8_DIR/v8.lib'),"
 
-              updated = text
+              if new in text:
+                  log('unit_tests V8 library already uses a SCons File node')
+                  return
 
-              for old, new in replacements:
-                  if new in updated:
-                      continue
+              count = text.count(old)
 
-                  count = updated.count(old)
+              if count != 1:
+                  raise SystemExit(
+                      'PATCH FAILED: expected exactly one V8 library reference '
+                      'in %s (found %d)' % (rel, count))
 
-                  if count != 1:
-                      raise SystemExit(
-                          'PATCH FAILED: expected exactly one V8 reference in %s: %s '
-                          '(found %d)' % (rel, old, count))
-
-                  updated = updated.replace(old, new, 1)
+              updated = text.replace(old, new, 1)
 
               if save(rel, updated):
-                  log('unit_tests V8 references converted to SCons File nodes')
-              else:
-                  log('unit_tests V8 references already use SCons File nodes')
+                  log('unit_tests V8 library converted to a SCons File node')
 
           def patch_scons_platform():
               """SCons 0.98.3 only imports SYSTEMROOT/TEMP into ENV and relies on registry
