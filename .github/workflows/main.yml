@@ -1845,6 +1845,35 @@ jobs:
                   log('%s: Bison 3 %%parse-param { void* %s }' % (rel, param))
 
 
+          def patch_unit_tests_sqlite():
+              """The unit_tests target references the prebuilt
+              Hammer/chrome/third_party/sqlite/sqlite.lib, which
+              build_component=chrome doesn't build. Reference the sqlite3.c
+              source instead so SCons compiles it into the unit_tests
+              component's own variant directory. sqlite is a single
+              amalgamated source file, so the object links the same way."""
+              patched = []
+              for dp, dn, fn in os.walk(ROOT):
+                  dn[:] = [d for d in dn if d not in ('.git', 'Hammer', 'obj')]
+                  for f in fn:
+                      if not f.startswith('SConscript'):
+                          continue
+                      rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                      text = read(rel)
+                      if 'sqlite.lib' not in text:
+                          continue
+                      pat = re.compile(
+                          r"(['\"])([^'\"]*)/sqlite\.lib\1")
+                      new, n = pat.subn(r"\1\2/sqlite3.c\1", text)
+                      if n:
+                          save(rel, new)
+                          patched.append('%s (%d ref%s)'
+                                         % (rel.replace('\\', '/'), n,
+                                            '' if n == 1 else 's'))
+              log('rewrote sqlite.lib refs to sqlite3.c in %d file(s):' % len(patched))
+              for p in patched:
+                  log('    ' + p)
+                  
 
           def patch_scons_main():
               rel = 'build/SConscript.main'
@@ -2326,6 +2355,7 @@ jobs:
               patch_make_names_gcc()
               patch_make_css_file_arrays()
               patch_bison3_grammars()
+              patch_unit_tests_sqlite()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
