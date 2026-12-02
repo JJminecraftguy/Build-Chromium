@@ -1937,34 +1937,90 @@ jobs:
 
 
           def patch_port_sconscript_sources():
-              """webkit/SConscript.port is missing GraphicsContextPrivate.cpp,
-              which port.vcproj lists. Location.cpp and Navigator.cpp are
-              compiled by webkit/build/V8Bindings/SConscript instead, so they
-              do not need to be added here (adding them would duplicate symbols)."""
+              """Add GraphicsContextPrivate.cpp to webkit/SConscript.port.
+              Uses a line-based anchor (any line containing ScrollViewWin.cpp)
+              and inherits its path prefix, so it works regardless of whether
+              the file uses $WEBKIT_PORT_DIR, $WEBKIT_DIR/port, a relative
+              path, or File(...)."""
               rel = 'webkit/SConscript.port'
               if not os.path.exists(os.path.join(ROOT, rel)):
                   log('webkit/SConscript.port not found; skipping')
                   return
               text = read(rel)
               marker = 'legacy-build: GraphicsContextPrivate'
-              if marker in text:
-                  log('port SConscript already patched')
+              if 'GraphicsContextPrivate.cpp' in text:
+                  log('port SConscript already has GraphicsContextPrivate.cpp')
                   return
+
               eol = eol_of(text)
-              anchor = None
-              for a in ("'$WEBKIT_PORT_DIR/platform/ScrollViewWin.cpp',",
-                        "'$WEBKIT_PORT_DIR/platform/ScrollViewWin.cpp'",
-                        "'../../port/platform/ScrollViewWin.cpp'"):
-                  if a in text:
-                      anchor = a
+              lines = text.split(eol)
+
+              # Strategy 1: find the ScrollViewWin.cpp line and inherit its prefix
+              for i, line in enumerate(lines):
+                  if 'ScrollViewWin.cpp' not in line:
+                      continue
+                  m = re.match(
+                      r"^([ \t]*)(['\"])([^'\"]*?)(ScrollViewWin\.cpp)(['\"])(.*)$",
+                      line)
+                  if not m:
+                      # Wrapped in File(...) or similar; fall through to
+                      # Strategy 2 if the whole file has no good anchor.
+                      continue
+                  indent = m.group(1)
+                  q = m.group(2)
+                  prefix = m.group(3)
+                  if 'platform/' in prefix or 'platform\\' in prefix:
+                      new_path = prefix + 'graphics/GraphicsContextPrivate.cpp'
+                  else:
+                      new_path = prefix + 'platform/graphics/GraphicsContextPrivate.cpp'
+                  entry = indent + q + new_path + q + ',' + '  # ' + marker
+                  lines.insert(i + 1, entry)
+                  save(rel, eol.join(lines))
+                  log('added GraphicsContextPrivate.cpp to webkit/SConscript.port '
+                      '(after ScrollViewWin, prefix=%r)' % prefix)
+                  return
+
+              # Strategy 2: insert after the input_files = [ line
+              for i, line in enumerate(lines):
+                  m = re.match(r"^([ \t]*)input_files\s*=\s*\[", line)
+                  if not m:
+                      continue
+                  base_indent = m.group(1) + '    '
+                  # Find any existing platform/ .cpp entry to inherit its prefix
+                  prefix = None
+                  for other in lines:
+                      pm = re.search(
+                          r"['\"]([^'\"]*?platform[/\\])[^'\"/]+\.cpp['\"]",
+                          other)
+                      if pm:
+                          prefix = pm.group(1)
+                          break
+                  if prefix:
+                      new_path = prefix + 'graphics/GraphicsContextPrivate.cpp'
+                  else:
+                      new_path = ('$WEBKIT_PORT_DIR/platform/graphics/'
+                                  'GraphicsContextPrivate.cpp')
+                  entry = base_indent + "'" + new_path + "',  # " + marker
+                  lines.insert(i + 1, entry)
+                  save(rel, eol.join(lines))
+                  log('added GraphicsContextPrivate.cpp to webkit/SConscript.port '
+                      '(after input_files = [, prefix=%r)' % prefix)
+                  return
+
+              # No good anchor. Print the first lines so the failure names the format.
+              log('PATCH FAILED: webkit/SConscript.port has no ScrollViewWin.cpp '
+                  'line and no "input_files = [" line')
+              log('First 25 non-comment lines of webkit/SConscript.port:')
+              shown = 0
+              for line in lines:
+                  s = line.strip()
+                  if not s or s.startswith('#'):
+                      continue
+                  log('  | ' + line)
+                  shown += 1
+                  if shown >= 25:
                       break
-              if anchor is None:
-                  raise SystemExit('PATCH FAILED: ScrollViewWin.cpp anchor '
-                                   'not found in webkit/SConscript.port')
-              line = "'$WEBKIT_PORT_DIR/platform/graphics/GraphicsContextPrivate.cpp',"
-              insert = anchor + eol + "        " + line + "  # " + marker
-              save(rel, text.replace(anchor, insert, 1))
-              log('added GraphicsContextPrivate.cpp to webkit/SConscript.port')
+              raise SystemExit('See diagnosis above')
 
 
           def patch_scons_main():
