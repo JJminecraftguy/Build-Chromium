@@ -2163,6 +2163,40 @@ jobs:
               save(rel, must_replace(text, anchor, snippet, 'SCons win32 platform'))
 
 
+          def patch_maxlinelength():
+              """SCons 0.98.3 triggers its TEMPFILE mechanism too eagerly for
+              Windows lib.exe commands. The TEMPFILE implementation holds the
+              temp file open with a write lock while spawning the child, so
+              lib.exe gets LNK1104 (cannot open file *.lnk). Raising
+              MAXLINELENGTH to the CreateProcess limit (32 KB) lets lib.exe
+              be invoked directly for ICU's ~130-object library builds,
+              avoiding TEMPFILE entirely."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              marker = 'legacy-build: MAXLINELENGTH'
+              if marker in text:
+                  log('MAXLINELENGTH already patched')
+                  return
+              eol = eol_of(text)
+              # Anchor on a line known to be near the top of the win32 branch.
+              anchor = "  processors = int(os.environ.get('NUMBER_OF_PROCESSORS', 1))"
+              if anchor not in text:
+                  raise SystemExit('PATCH FAILED: processors anchor not found '
+                                   'in build/SConscript.main')
+              snippet = eol.join([
+                  anchor,
+                  "",
+                  "  # " + marker + " - SCons 0.98.3's TEMPFILE has an LNK1104",
+                  "  # race condition with lib.exe on Windows. Invoke lib.exe",
+                  "  # directly by raising the response-file threshold to the",
+                  "  # CreateProcess limit.",
+                  "  env.Replace(MAXLINELENGTH = 32768)",
+                  "  MAXLINELENGTH = 32768",
+              ])
+              save(rel, text.replace(anchor, snippet, 1))
+              log('raised MAXLINELENGTH to 32768 in build/SConscript.main')
+
+
           def patch_dwm_delayload():
               total = 0
               pat = re.compile(r"(?m)^[ \t]*'/DELAYLOAD:\"?dwmapi\.dll\"?',[ \t]*\r?\n")
@@ -2537,6 +2571,7 @@ jobs:
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
+              patch_maxlinelength()      
               patch_dwm_delayload()
               patch_v8_paths_elsewhere()
               patch_dwmapi_pragma()
