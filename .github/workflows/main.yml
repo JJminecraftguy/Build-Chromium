@@ -2269,6 +2269,61 @@ jobs:
               log('set MAXLINELENGTH to 16000 (browser.lib will use TEMPFILE)')
 
 
+          def patch_chrome_static_library_split():
+              """SCons 0.98.3 invokes lib.exe directly for AR, with no
+              TEMPFILE fallback (MAXLINELENGTH isn't consulted for the
+              archiver). browser.lib has ~350 objects, pushing the command
+              line past Windows' 32767-char CreateProcess limit.
+
+              Wrap ChromeStaticLibrary: any call with >250 objects is split
+              into <name>_p1 and <name>_p2 archives, then merged into
+              <name>.lib via a short lib.exe call with just two inputs.
+              Works regardless of MAXLINELENGTH/TEMPFILE state. Applies to
+              browser.lib and any other large library; smaller ones pass
+              through unchanged."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              marker = 'legacy-build: ChromeStaticLibrary auto-split'
+              if marker in text:
+                  log('ChromeStaticLibrary split already applied')
+                  return
+
+              anchor = 'env.AddMethod(ChromeStaticLibrary, "ChromeStaticLibrary")'
+              if anchor not in text:
+                  raise SystemExit('PATCH FAILED: env.AddMethod(ChromeStaticLibrary, '
+                                   '...) not found in build/SConscript.main')
+
+              eol = eol_of(text)
+              wrapper = eol.join([
+                  "# " + marker,
+                  "# Windows CreateProcess rejects command lines > 32767 chars.",
+                  "# SCons 0.98.3's AR action doesn't consult MAXLINELENGTH, so",
+                  "# no TEMPFILE fallback. Split any library with > 250 objects",
+                  "# into two halves and merge; both intermediate and merge",
+                  "# commands stay short.",
+                  "_original_ChromeStaticLibrary = ChromeStaticLibrary",
+                  "def ChromeStaticLibrary(env, *args, **kw):",
+                  "    if (len(args) >= 2",
+                  "            and isinstance(args[1], (list, tuple))",
+                  "            and len(args[1]) > 250):",
+                  "        _name = args[0]",
+                  "        _sources = list(args[1])",
+                  "        _mid = len(_sources) // 2",
+                  "        _p1 = _original_ChromeStaticLibrary(env, _name + '_p1',",
+                  "                                             _sources[:_mid], **kw)",
+                  "        _p2 = _original_ChromeStaticLibrary(env, _name + '_p2',",
+                  "                                             _sources[_mid:], **kw)",
+                  "        return env.Command(_name + env['LIBSUFFIX'],",
+                  "                           list(_p1) + list(_p2),",
+                  "                           '$ARCOM')",
+                  "    return _original_ChromeStaticLibrary(env, *args, **kw)",
+                  "",
+              ])
+
+              text = text.replace(anchor, wrapper + anchor, 1)
+              save(rel, text)
+              log('patched ChromeStaticLibrary to auto-split >250-object libraries')
+
 
           def patch_dwm_delayload():
               total = 0
@@ -2644,6 +2699,7 @@ jobs:
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
+              patch_scons_tempfile_close()
               patch_maxlinelength()      
               patch_dwm_delayload()
               patch_v8_paths_elsewhere()
