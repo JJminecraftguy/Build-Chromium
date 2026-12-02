@@ -2162,39 +2162,112 @@ jobs:
                   "            break"])
               save(rel, must_replace(text, anchor, snippet, 'SCons win32 platform'))
 
+          def patch_scons_tempfile_close():
+              """SCons 0.98.3's TempFileMunge writes a response file to a
+              NamedTemporaryFile and passes '@<path>' to the child process
+              while the file handle is still open. On Windows that's a
+              sharing violation, so lib.exe/link.exe report
+              LNK1104: cannot open file *.lnk.
 
-          def patch_maxlinelength():
-              """SCons 0.98.3 triggers its TEMPFILE mechanism too eagerly for
-              Windows lib.exe commands. The TEMPFILE implementation holds the
-              temp file open with a write lock while spawning the child, so
-              lib.exe gets LNK1104 (cannot open file *.lnk). Raising
-              MAXLINELENGTH to the CreateProcess limit (32 KB) lets lib.exe
-              be invoked directly for ICU's ~130-object library builds,
-              avoiding TEMPFILE entirely."""
-              rel = 'build/SConscript.main'
+              Patch the function to (a) create the NamedTemporaryFile with
+              delete=False so explicit close doesn't unlink it, and
+              (b) explicitly close the file after flush() before returning
+              the '@<path>' command line."""
+              rel = 'third_party/scons/scons-local-0.98.3/SCons/Action.py'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  log('SCons Action.py not found; TEMPFILE patch skipped')
+                  return
               text = read(rel)
-              marker = 'legacy-build: MAXLINELENGTH'
+              marker = 'legacy-build: close tempfile before spawn'
               if marker in text:
-                  log('MAXLINELENGTH already patched')
+                  log('SCons TEMPFILE patch already applied')
                   return
               eol = eol_of(text)
-              # Anchor on a line known to be near the top of the win32 branch.
-              anchor = "  processors = int(os.environ.get('NUMBER_OF_PROCESSORS', 1))"
-              if anchor not in text:
-                  raise SystemExit('PATCH FAILED: processors anchor not found '
-                                   'in build/SConscript.main')
-              snippet = eol.join([
-                  anchor,
-                  "",
-                  "  # " + marker + " - SCons 0.98.3's TEMPFILE has an LNK1104",
-                  "  # race condition with lib.exe on Windows. Invoke lib.exe",
-                  "  # directly by raising the response-file threshold to the",
-                  "  # CreateProcess limit.",
-                  "  env.Replace(MAXLINELENGTH = 32768)",
-                  "  MAXLINELENGTH = 32768",
-              ])
-              save(rel, text.replace(anchor, snippet, 1))
-              log('raised MAXLINELENGTH to 32768 in build/SConscript.main')
+
+              # Strategy 1: NamedTemporaryFile() + tf.flush() + '@' + tf.name
+              if ('tempfile.NamedTemporaryFile()' in text
+                      and 'tf.flush()' in text):
+                  text = text.replace(
+                      'tempfile.NamedTemporaryFile()',
+                      'tempfile.NamedTemporaryFile(delete=False)',
+                      1)
+                  # Close right after flush, inside the same block.
+                  text = text.replace(
+                      'tf.flush()',
+                      'tf.flush()' + eol + '        tf.close()  # ' + marker,
+                      1)
+                  save(rel, text)
+                  log('patched SCons Action.py: TEMPFILE closes before spawn')
+                  return
+
+              # Strategy 2: catch other variable names.
+              m = re.search(
+                  r'(\w+)\s*=\s*tempfile\.NamedTemporaryFile\(\s*\)', text)
+              if m:
+                  var = m.group(1)
+                  text = text.replace(m.group(0),
+                                      var + ' = tempfile.NamedTemporaryFile('
+                                            'delete=False)', 1)
+                  text = text.replace(
+                      var + '.flush()',
+                      var + '.flush()' + eol + '        ' + var
+                      + '.close()  # ' + marker, 1)
+                  save(rel, text)
+                  log('patched SCons Action.py: TEMPFILE (%s) closes before '
+                      'spawn' % var)
+                  return
+
+              log('PATCH FAILED: SCons Action.py structure not recognised. '
+                  'Manual fix: in SCons/Action.py TempFileMunge, change '
+                  'tempfile.NamedTemporaryFile() to (delete=False) and add '
+                  '.close() after .flush().')
+
+
+          def patch_maxlinelength():
+              """SCons only falls back to TEMPFILE when the command line
+              exceeds MAXLINELENGTH. Setting it to 32768 prevented TEMPFILE
+              for ICU (~27 KB) but left browser.lib (~33 KB) hitting the
+              OS's 32767-char CreateProcess limit with "command line is too
+              long". 16000 lets everything above that use TEMPFILE (now
+              fixed), while keeping short commands direct (no overhead)."""
+              rel = 'build/SConscript.main'
+              text = read(rel)
+              eol = eol_of(text)
+              marker = 'legacy-build: MAXLINELENGTH 16000'
+              if marker in text:
+                  log('MAXLINELENGTH already at 16000')
+                  return
+
+              # Replace an existing 32768 if present.
+              new_text, n = re.subn(
+                  r'env\.Replace\(MAXLINELENGTH\s*=\s*32768\)',
+                  'env.Replace(MAXLINELENGTH = 16000)  # ' + marker,
+                  text)
+              if n == 0:
+                  new_text, n2 = re.subn(
+                      r'(?m)^MAXLINELENGTH\s*=\s*32768$',
+                      'MAXLINELENGTH = 16000  # ' + marker,
+                      text)
+                  n += n2
+              if n == 0:
+                  # No prior patch; add fresh after the processors anchor.
+                  anchor = ("  processors = int(os.environ.get("
+                            "'NUMBER_OF_PROCESSORS', 1))")
+                  if anchor not in text:
+                      raise SystemExit('PATCH FAILED: processors anchor not '
+                                       'found in build/SConscript.main')
+                  snippet = eol.join([
+                      anchor,
+                      "",
+                      "  # " + marker,
+                      "  env.Replace(MAXLINELENGTH = 16000)",
+                      "  MAXLINELENGTH = 16000",
+                  ])
+                  new_text = text.replace(anchor, snippet, 1)
+                  n = 1
+              save(rel, new_text)
+              log('set MAXLINELENGTH to 16000 (browser.lib will use TEMPFILE)')
+
 
 
           def patch_dwm_delayload():
