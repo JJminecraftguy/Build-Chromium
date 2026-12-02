@@ -2701,6 +2701,7 @@ jobs:
               patch_scons_platform()
               patch_scons_tempfile_close()
               patch_maxlinelength()      
+              patch_chrome_static_library_split()
               patch_dwm_delayload()
               patch_v8_paths_elsewhere()
               patch_dwmapi_pragma()
