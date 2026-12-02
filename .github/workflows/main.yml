@@ -1906,7 +1906,66 @@ jobs:
                       % (rel, file_total))
 
               log('SQLite relocation: corrected %d reference(s)' % total)
-                  
+
+
+          def patch_link_port_lib():
+              """chrome/SConscript and webkit/tools/test_shell/SConscript
+              don't list 'Port' in their LIBS, but several WebCore objects
+              (Font.obj, and whatever AXObjectCache became) reference symbols
+              that live in port.lib. Without Port on the link line the linker
+              reports LNK2019 for those symbols even though port.lib was built."""
+              targets = (
+                  ('chrome/SConscript.unit_tests', "'Glue',"),
+                  ('webkit/tools/test_shell/SConscript', "'Glue',"),
+              )
+              for rel, anchor in targets:
+                  if not os.path.exists(os.path.join(ROOT, rel)):
+                      log('%s not found; skipping' % rel)
+                      continue
+                  text = read(rel)
+                  if "'Port'," in text:
+                      log('%s: Port already listed' % rel)
+                      continue
+                  if anchor not in text:
+                      raise SystemExit('PATCH FAILED: %s anchor %r not found'
+                                       % (rel, anchor))
+                  eol = eol_of(text)
+                  save(rel, text.replace(anchor,
+                                         anchor + eol + "        'Port',  "
+                                         "# legacy-build: link port.lib", 1))
+                  log('%s: added Port to LIBS' % rel)
+
+
+          def patch_port_sconscript_sources():
+              """webkit/SConscript.port is missing GraphicsContextPrivate.cpp,
+              which port.vcproj lists. Location.cpp and Navigator.cpp are
+              compiled by webkit/build/V8Bindings/SConscript instead, so they
+              do not need to be added here (adding them would duplicate symbols)."""
+              rel = 'webkit/SConscript.port'
+              if not os.path.exists(os.path.join(ROOT, rel)):
+                  log('webkit/SConscript.port not found; skipping')
+                  return
+              text = read(rel)
+              marker = 'legacy-build: GraphicsContextPrivate'
+              if marker in text:
+                  log('port SConscript already patched')
+                  return
+              eol = eol_of(text)
+              anchor = None
+              for a in ("'$WEBKIT_PORT_DIR/platform/ScrollViewWin.cpp',",
+                        "'$WEBKIT_PORT_DIR/platform/ScrollViewWin.cpp'",
+                        "'../../port/platform/ScrollViewWin.cpp'"):
+                  if a in text:
+                      anchor = a
+                      break
+              if anchor is None:
+                  raise SystemExit('PATCH FAILED: ScrollViewWin.cpp anchor '
+                                   'not found in webkit/SConscript.port')
+              line = "'$WEBKIT_PORT_DIR/platform/graphics/GraphicsContextPrivate.cpp',"
+              insert = anchor + eol + "        " + line + "  # " + marker
+              save(rel, text.replace(anchor, insert, 1))
+              log('added GraphicsContextPrivate.cpp to webkit/SConscript.port')
+
 
           def patch_scons_main():
               rel = 'build/SConscript.main'
@@ -2391,6 +2450,8 @@ jobs:
               patch_make_css_file_arrays()
               patch_bison3_grammars()
               patch_sqlite_relocated()
+              patch_link_port_lib()
+              patch_port_sconscript_sources()
               patch_scons_main()
               patch_scons_v8()
               patch_scons_platform()
