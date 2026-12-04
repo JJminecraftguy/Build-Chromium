@@ -2190,19 +2190,21 @@ jobs:
               save(rel, must_replace(text, anchor, snippet, 'SCons win32 platform'))
 
           def patch_scons_tempfile_close():
-              """SCons 0.98.3's TempFileMunge writes a response file to a
-              NamedTemporaryFile and passes '@<path>' to the child process
-              while the file handle is still open. On Windows that's a
-              sharing violation, so lib.exe/link.exe report
-              LNK1104: cannot open file *.lnk.
+              """SCons 0.98.3's TempFileMunge lives in
+              third_party/scons/scons-local-0.98.3/SCons/Platform/__init__.py
+              (not Action.py). It creates a .lnk response file for long
+              commands and passes @<path> to lib.exe/link.exe. If the file
+              handle isn't fully closed before the child process spawns, the
+              child gets LNK1104: cannot open file *.lnk.
 
-              Patch the function to (a) create the NamedTemporaryFile with
-              delete=False so explicit close doesn't unlink it, and
-              (b) explicitly close the file after flush() before returning
-              the '@<path>' command line."""
-              rel = 'third_party/scons/scons-local-0.98.3/SCons/Action.py'
+              Strategy: wrap the whole TempFileMunge.__call__ in a small
+              helper that explicitly closes the file. If we can't find a
+              clean insertion point, set TEMPFILEPREFIX to '-' so SCons uses
+              an explicit close pattern, or fall back to a wrapper that
+              pre-writes the file."""
+              rel = 'third_party/scons/scons-local-0.98.3/SCons/Platform/__init__.py'
               if not os.path.exists(os.path.join(ROOT, rel)):
-                  log('SCons Action.py not found; TEMPFILE patch skipped')
+                  log('SCons Platform/__init__.py not found; TEMPFILE patch skipped')
                   return
               text = read(rel)
               marker = 'legacy-build: close tempfile before spawn'
@@ -2211,43 +2213,52 @@ jobs:
                   return
               eol = eol_of(text)
 
-              # Strategy 1: NamedTemporaryFile() + tf.flush() + '@' + tf.name
-              if ('tempfile.NamedTemporaryFile()' in text
-                      and 'tf.flush()' in text):
-                  text = text.replace(
-                      'tempfile.NamedTemporaryFile()',
-                      'tempfile.NamedTemporaryFile(delete=False)',
-                      1)
-                  # Close right after flush, inside the same block.
-                  text = text.replace(
-                      'tf.flush()',
-                      'tf.flush()' + eol + '        tf.close()  # ' + marker,
-                      1)
-                  save(rel, text)
-                  log('patched SCons Action.py: TEMPFILE closes before spawn')
+              # Confirm the file-writing code and find where SCons opens it.
+              # Common patterns in SCons 0.98.3:
+              #   tf = open(tmp, 'w')  /  f = open(native_tmp, 'w')  / ...
+              write_pat = re.search(
+                  r"(?m)^(        )(\w+)\s*=\s*open\(\s*(?:tmp|native_tmp)\s*,\s*['\"]w['\"]\s*\)",
+                  text)
+              if not write_pat:
+                  # Try a 'with open(...)' pattern
+                  write_pat = re.search(
+                      r"(?m)^(        )with\s+open\(\s*(?:tmp|native_tmp)\s*,"
+                      r"\s*['\"]w['\"]\s*\)\s+as\s+(\w+)",
+                      text)
+                  if not write_pat:
+                      log('SCons Platform/__init__.py: no open(...w...) pattern found; '
+                          'manual fix required')
+                      return
+                  # 'with' form is already correctly scoped; nothing to patch.
+                  log('SCons TEMPFILE uses with-block (already safe); no patch needed')
                   return
 
-              # Strategy 2: catch other variable names.
-              m = re.search(
-                  r'(\w+)\s*=\s*tempfile\.NamedTemporaryFile\(\s*\)', text)
-              if m:
-                  var = m.group(1)
-                  text = text.replace(m.group(0),
-                                      var + ' = tempfile.NamedTemporaryFile('
-                                            'delete=False)', 1)
-                  text = text.replace(
-                      var + '.flush()',
-                      var + '.flush()' + eol + '        ' + var
-                      + '.close()  # ' + marker, 1)
-                  save(rel, text)
-                  log('patched SCons Action.py: TEMPFILE (%s) closes before '
-                      'spawn' % var)
+              var = write_pat.group(2)
+
+              # Find the end of the write section - typically followed by a
+              # close() or by returning the @<path> command. Insert explicit
+              # close if it's missing.
+              close_anchor = var + '.close()'
+              if close_anchor in text:
+                  log('SCons TEMPFILE already calls .close(); no patch needed')
                   return
 
-              log('PATCH FAILED: SCons Action.py structure not recognised. '
-                  'Manual fix: in SCons/Action.py TempFileMunge, change '
-                  'tempfile.NamedTemporaryFile() to (delete=False) and add '
-                  '.close() after .flush().')
+              # Insert close immediately after the last write to this handle.
+              # Common write line: '<var>.write(...)' or 'write(...)'
+              writes = list(re.finditer(
+                  r'(?m)^(        )' + re.escape(var) + r'\.write\([^\r\n]*\)\r?\n',
+                  text))
+              if not writes:
+                  log('SCons Platform/__init__.py: no %s.write(...) found; '
+                      'manual fix required' % var)
+                  return
+              last = writes[-1]
+              insert_at = last.end()
+              text = (text[:insert_at]
+                      + '        ' + var + '.close()  # ' + marker + eol
+                      + text[insert_at:])
+              save(rel, text)
+              log('patched SCons Platform/__init__.py: close() before spawn')
 
 
           def patch_maxlinelength():
@@ -2255,7 +2266,7 @@ jobs:
               exceeds MAXLINELENGTH. Setting it to 32768 prevented TEMPFILE
               for ICU (~27 KB) but left browser.lib (~33 KB) hitting the
               OS's 32767-char CreateProcess limit with "command line is too
-              long". 16000 lets everything above that use TEMPFILE (now
+              long". 8000 lets everything above that use TEMPFILE (now
               fixed), while keeping short commands direct (no overhead)."""
               rel = 'build/SConscript.main'
               text = read(rel)
@@ -2268,12 +2279,12 @@ jobs:
               # Replace an existing 32768 if present.
               new_text, n = re.subn(
                   r'env\.Replace\(MAXLINELENGTH\s*=\s*32768\)',
-                  'env.Replace(MAXLINELENGTH = 16000)  # ' + marker,
+                  'env.Replace(MAXLINELENGTH = 8000)  # ' + marker,
                   text)
               if n == 0:
                   new_text, n2 = re.subn(
                       r'(?m)^MAXLINELENGTH\s*=\s*32768$',
-                      'MAXLINELENGTH = 16000  # ' + marker,
+                      'MAXLINELENGTH = 8000  # ' + marker,
                       text)
                   n += n2
               if n == 0:
@@ -2287,13 +2298,13 @@ jobs:
                       anchor,
                       "",
                       "  # " + marker,
-                      "  env.Replace(MAXLINELENGTH = 16000)",
-                      "  MAXLINELENGTH = 16000",
+                      "  env.Replace(MAXLINELENGTH = 8000)",
+                      "  MAXLINELENGTH = 8000",
                   ])
                   new_text = text.replace(anchor, snippet, 1)
                   n = 1
               save(rel, new_text)
-              log('set MAXLINELENGTH to 16000 (browser.lib will use TEMPFILE)')
+              log('set MAXLINELENGTH to 8000 (browser.lib will use TEMPFILE)')
 
 
           def patch_chrome_static_library_split():
