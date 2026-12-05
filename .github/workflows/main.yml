@@ -1874,6 +1874,78 @@ jobs:
                   log('%s: Bison 3 %%parse-param { void* %s }' % (rel, param))
 
 
+          def patch_xpath_grammar_defines():
+              """Bison 3.8 with -o XPathGrammar.cpp -d generates
+              XPathGrammar.hpp (header extension follows the source: .cpp ->
+              .hpp). Chromium's rule only tracks XPathGrammar.h, so the
+              .hpp is orphaned and the .cpp's '#include "XPathGrammar.hpp"'
+              fails with C1083. CSSGrammar avoids this via create_h_wrapper,
+              but XPathGrammar doesn't have that wrapper.
+
+              Add --defines to the bison command so the header is written
+              as .h, matching what the SConscript tracks."""
+              patched = []
+              for dp, dn, fn in os.walk(ROOT):
+                  dn[:] = [d for d in dn if d not in ('.git', 'Hammer', 'obj')]
+                  for f in fn:
+                      if not (f.startswith('SConscript') or f.endswith('.scons')):
+                          continue
+                      rel = os.path.relpath(os.path.join(dp, f), ROOT)
+                      try:
+                          text = read(rel)
+                      except Exception:
+                          continue
+                      if 'XPathGrammar' not in text:
+                          continue
+
+                      eol = eol_of(text)
+                      lines = text.split(eol)
+                      changed = False
+
+                      for i, line in enumerate(lines):
+                          if 'XPathGrammar' not in line:
+                              continue
+                          if '--defines' in line:
+                              continue
+                          # Command lines only (skip source lists)
+                          if ('$YACC' not in line and '$BISON' not in line
+                                  and 'bison' not in line.lower()):
+                              continue
+                          if '-o ' not in line and '$TARGET' not in line:
+                              continue
+
+                          if '$YACC' in line:
+                              new_line = line.replace(
+                                  '$YACC',
+                                  '$YACC --defines=$DERIVED_DIR/XPathGrammar.h',
+                                  1)
+                          elif '$BISON' in line:
+                              new_line = line.replace(
+                                  '$BISON',
+                                  '$BISON --defines=$DERIVED_DIR/XPathGrammar.h',
+                                  1)
+                          else:
+                              new_line = re.sub(
+                                  r'\bbison\b',
+                                  'bison --defines=$DERIVED_DIR/XPathGrammar.h',
+                                  line, count=1)
+
+                          if new_line != line:
+                              lines[i] = new_line
+                              changed = True
+
+                      if changed:
+                          save(rel, eol.join(lines))
+                          patched.append(rel)
+
+              if patched:
+                  log('added --defines to XPathGrammar bison in: %s'
+                      % ', '.join(patched))
+              else:
+                  log('XPathGrammar bison command not matched in any SConscript; '
+                      'pre-build fallback will supply XPathGrammar.hpp')
+
+
           def patch_sqlite_relocated():
               """Fix SQLite paths after its relocation to third_party/sqlite."""
               sqlite_sconscript = os.path.join(
@@ -2675,6 +2747,7 @@ jobs:
               patch_make_names_gcc()
               patch_make_css_file_arrays()
               patch_bison3_grammars()
+              patch_xpath_grammar_defines()
               patch_sqlite_relocated()
               patch_webkit_source_lists()
               patch_link_port_lib()
