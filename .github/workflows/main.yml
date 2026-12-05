@@ -2806,41 +2806,18 @@ jobs:
       # Bison runs inside SCons with a minimal environment and several grammars at
       # once. This reproduces both outside SCons and prints bison's own stderr and
       # exit code, which the SCons log (just "Error <n>") does not show.
-      - name: Diagnose HTMLNames library symbols
-        continue-on-error: true
-        shell: pwsh
+      - name: Find XPathGrammar rule
         run: |
-          $ErrorActionPreference = 'Continue'
-          $cr = "$env:GITHUB_WORKSPACE\chromium"
-
-          Write-Host "=== WebCore libraries ==="
-
-          Get-ChildItem "$cr\build" -Recurse -File `
-              -Filter "WebCore.lib" |
-              ForEach-Object {
-                  Write-Host "`n$($_.FullName)"
-                  Write-Host "Size: $($_.Length)"
-
-                  Write-Host "`n=== HTMLNames object members ==="
-
-                  & dumpbin /nologo /linkermember:2 $_.FullName |
-                      Select-String 'HTMLNames|centerTag|ddTag|labelAttr|noscriptTag'
-              }
-
-          Write-Host "`n=== HTMLNames object files ==="
-
-          Get-ChildItem "$cr\build" -Recurse -File |
-              Where-Object {
-                  $_.Name -match 'HTMLNames\.(obj|o)$'
-              } |
-              Select-Object FullName, Length
-
-          Write-Host "`n=== HTMLNames SCons registration ==="
-
-          Get-ChildItem "$cr\webkit" -Recurse -File `
-              -Include "SConscript","*.py" |
-              Select-String -Pattern 'HTMLNames\.cpp' |
-              Select-Object Path, LineNumber, Line
+          Write-Host "=== XPathGrammar references in SCons files:"
+          Get-ChildItem chromium -Recurse -Include SConscript,SConscript.*,*.scons -ErrorAction SilentlyContinue |
+            Select-String -Pattern "XPathGrammar" -SimpleMatch -Context 4,4 |
+            ForEach-Object {
+              Write-Host ""
+              Write-Host "FILE: $($_.Path):$($_.LineNumber)"
+              $_.Context.PreContext | ForEach-Object { Write-Host "  |$_" }
+              Write-Host "> |$($_.Line)"
+              $_.Context.PostContext | ForEach-Object { Write-Host "  |$_" }
+            }
               
       - name: Build Chromium
         run: |
